@@ -1,0 +1,117 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="ai\yolo26ob.cpp">
+      <Filter>ai</Filter>
+    </ClCompile>
+    <ClCompile Include="camera\MVSCamera.cpp">
+      <Filter>camera</Filter>
+    </ClCompile>
+    <ClCompile Include="camera\MvsSession.cpp">
+      <Filter>camera</Filter>
+    </ClCompile>
+    <ClCompile Include="logger\Logger.cpp">
+      <Filter>logger</Filter>
+    </ClCompile>
+    <ClCompile Include="cv\FlowEstimator.cpp">
+      <Filter>cv</Filter>
+    </ClCompile>
+    <ClCompile Include="cv\ImagePreprocessor.cpp">
+      <Filter>cv</Filter>
+    </ClCompile>
+    <ClCompile Include="management\AnalysisManagement.cpp">
+      <Filter>management</Filter>
+    </ClCompile>
+    <ClCompile Include="management\DetectManagement.cpp">
+      <Filter>management</Filter>
+    </ClCompile>
+    <ClCompile Include="management\TaskManagement.cpp">
+      <Filter>management</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="camera">
+      <UniqueIdentifier>{c96fea7f-e9f3-4519-b9f7-f46fcdd5f313}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="cv">
+      <UniqueIdentifier>{1c98b287-d990-45b7-a26e-eba844720182}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="light">
+      <UniqueIdentifier>{9ad910a4-ceb4-4f1d-9763-3def62ada8c2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ros">
+      <UniqueIdentifier>{ce1dfad6-c163-4659-bfde-03beeefe5d89}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="recipe">
+      <UniqueIdentifier>{0d96991e-767c-4a7f-9054-b9b079d2aa58}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ai">
+      <UniqueIdentifier>{2f87d0cf-1c73-4e14-b0b6-848404f13100}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="logger">
+      <UniqueIdentifier>{55e47f5d-b703-4359-9ac8-6b2a0dfff6f7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="common">
+      <UniqueIdentifier>{3cdbbd66-4f40-444b-9f30-429bfd446ae7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="management">
+      <UniqueIdentifier>{fc023638-515f-42fb-93d2-dd7fdd8d543a}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <CudaCompile Include="ai\infer.cu">
+      <Filter>ai</Filter>
+    </CudaCompile>
+    <CudaCompile Include="ai\postprocess.cu">
+      <Filter>ai</Filter>
+    </CudaCompile>
+    <CudaCompile Include="ai\preprocess.cu">
+      <Filter>ai</Filter>
+    </CudaCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="ai\infer.cuh">
+      <Filter>ai</Filter>
+    </ClInclude>
+    <ClInclude Include="ai\postprocess.cuh">
+      <Filter>ai</Filter>
+    </ClInclude>
+    <ClInclude Include="ai\preprocess.cuh">
+      <Filter>ai</Filter>
+    </ClInclude>
+    <ClInclude Include="ai\yolo26ob.h">
+      <Filter>ai</Filter>
+    </ClInclude>
+    <ClInclude Include="camera\MVSCamera.h">
+      <Filter>camera</Filter>
+    </ClInclude>
+    <ClInclude Include="recipe\json.hpp">
+      <Filter>recipe</Filter>
+    </ClInclude>
+    <ClInclude Include="camera\camera_types.h">
+      <Filter>camera</Filter>
+    </ClInclude>
+    <ClInclude Include="camera\MvsSession.h">
+      <Filter>camera</Filter>
+    </ClInclude>
+    <ClInclude Include="logger\Logger.h">
+      <Filter>logger</Filter>
+    </ClInclude>
+    <ClInclude Include="cv\FlowEstimator.h">
+      <Filter>cv</Filter>
+    </ClInclude>
+    <ClInclude Include="cv\ImagePreprocessor.h">
+      <Filter>cv</Filter>
+    </ClInclude>
+    <ClInclude Include="management\AnalysisManagement.h">
+      <Filter>management</Filter>
+    </ClInclude>
+    <ClInclude Include="management\DetectManagement.h">
+      <Filter>management</Filter>
+    </ClInclude>
+    <ClInclude Include="management\TaskManagement.h">
+      <Filter>management</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

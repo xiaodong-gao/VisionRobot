@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37301.10 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vision-robot", "vision-robot.vcxproj", "{FA96BD2C-CD47-2542-5911-1F12631F5CBE}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Debug|x64.ActiveCfg = Debug|x64
+		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Debug|x64.Build.0 = Debug|x64
+		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Release|x64.ActiveCfg = Release|x64
+		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {C29F8FDC-532D-4794-BBD2-276F3B01B7F8}
+	EndGlobalSection
+EndGlobal
