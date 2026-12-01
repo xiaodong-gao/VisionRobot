@@ -13,7 +13,6 @@
   <ItemGroup>
     <ClCompile Include="ai\yolo26ob.cpp" />
     <ClCompile Include="camera\MVSCamera.cpp" />
-    <ClCompile Include="camera\MvsSession.cpp" />
     <ClCompile Include="cv\FlowEstimator.cpp" />
     <ClCompile Include="cv\ImagePreprocessor.cpp" />
     <ClCompile Include="logger\Logger.cpp" />
@@ -34,7 +33,6 @@
     <ClInclude Include="ai\yolo26ob.h" />
     <ClInclude Include="camera\camera_types.h" />
     <ClInclude Include="camera\MVSCamera.h" />
-    <ClInclude Include="camera\MvsSession.h" />
     <ClInclude Include="cv\FlowEstimator.h" />
     <ClInclude Include="cv\ImagePreprocessor.h" />
     <ClInclude Include="logger\Logger.h" />

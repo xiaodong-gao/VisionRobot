@@ -1,9 +1,7 @@
 #include "management/TaskManagement.h"
 
-#include <string>
-
 int main() {
     TaskManagement task;
-    std::string run_mode = "analysis";
+    const TaskMode run_mode = TaskMode::Analysis;
     return task.run(run_mode);
 }

@@ -4,7 +4,7 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
 
-// 一帧光流结果。flowX / flowY 是可靠区域上的像素位移，无效点为 0。
+// Optical flow for one frame. flowX / flowY are pixel displacements on the reliable region; invalid points are 0.
 struct FlowOutput
 {
     cv::Mat workBgr;
@@ -26,11 +26,11 @@ struct FlowOutput
     double scale = 1;
     double fps = 0;
 
-    // 第一帧只完成增强和光照检测，从第二帧开始才有光流
+    // The first frame only runs enhancement and illumination checks. Optical flow starts from the second frame.
     bool ready = false;
 };
 
-// CLAHE、暗部/过曝 Mask、DIS、前后向校验、光度残差。
+// CLAHE, dark/overexposed masks, DIS, forward-backward check, and photometric residual.
 class FlowEstimator
 {
 public:

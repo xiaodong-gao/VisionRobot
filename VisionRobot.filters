@@ -8,9 +8,6 @@
     <ClCompile Include="camera\MVSCamera.cpp">
       <Filter>camera</Filter>
     </ClCompile>
-    <ClCompile Include="camera\MvsSession.cpp">
-      <Filter>camera</Filter>
-    </ClCompile>
     <ClCompile Include="logger\Logger.cpp">
       <Filter>logger</Filter>
     </ClCompile>
@@ -90,9 +87,6 @@
       <Filter>recipe</Filter>
     </ClInclude>
     <ClInclude Include="camera\camera_types.h">
-      <Filter>camera</Filter>
-    </ClInclude>
-    <ClInclude Include="camera\MvsSession.h">
       <Filter>camera</Filter>
     </ClInclude>
     <ClInclude Include="logger\Logger.h">

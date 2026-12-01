@@ -371,5 +371,5 @@ void FlowEstimator::save(const FlowOutput& output) const
     fs << "mean_y" << output.meanY;
     fs.release();
 
-    cout << "已保存 original/enhanced/mask/flow，以及 flow_xy.yml" << endl;
+    cout << "Saved original/enhanced/mask/flow and flow_xy.yml" << endl;
 }

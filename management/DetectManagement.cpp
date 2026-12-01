@@ -1,11 +1,7 @@
 #include "DetectManagement.h"
 
-#include "../ai/yolo26ob.h"
-#include "../camera/MvsSession.h"
-#include "../cv/ImagePreprocessor.h"
-
 #include <iostream>
-#include <string>
+#include <stdexcept>
 #include <vector>
 
 #include <opencv2/highgui.hpp>
@@ -14,10 +10,6 @@ namespace {
 
 constexpr const char* kEnginePath = "./models/yolo26n.engine";
 constexpr float kConfidence = 0.25f;
-
-bool quit_requested(int key) {
-    return key == 27 || key == 'q' || key == 'Q';
-}
 
 void print_detections(const std::vector<Yolo26OBDetection>& detections) {
     std::cout << detections.size() << " detections\n";
@@ -37,39 +29,50 @@ void print_timing(const Yolo26OBTiming& timing) {
 
 }  // namespace
 
-int DetectManagement::run(const std::string& camera_selector) {
-    MvsSession camera;
-    camera.open(camera_selector);
+DetectManagement::~DetectManagement() {
+    close();
+}
 
-    ImagePreprocessor preprocessor;
-    Yolo26OB detector({kEnginePath, "images", "output0", kConfidence});
-    cv::namedWindow("YOLO26", cv::WINDOW_NORMAL);
-
-    int frame_index = 0;
-    while (true) {
-        cv::Mat frame;
-        if (!camera.grab(frame, 1000)) {
-            if (quit_requested(cv::waitKey(1))) break;
-            continue;
-        }
-
-        const cv::Mat prepared = preprocessor.process(frame);
-        const auto detections = detector.infer(prepared);
-
-        cv::Mat visualization = prepared.clone();
-        Yolo26OB::draw(visualization, detections);
-        cv::imshow("YOLO26", visualization);
-
-        if (frame_index % 30 == 0) {
-            std::cout << "frame " << frame_index << ": ";
-            print_detections(detections);
-            print_timing(detector.last_timing());
-        }
-        ++frame_index;
-
-        if (quit_requested(cv::waitKey(1))) break;
+void DetectManagement::open() {
+    if (!preprocessor_)
+        preprocessor_ = std::make_unique<ImagePreprocessor>();
+    if (!detector_) {
+        std::cout << "loading " << kEnginePath << '\n';
+        detector_ = std::make_unique<Yolo26OB>(
+            Yolo26OBConfig{kEnginePath, "images", "output0", kConfidence});
     }
+    frame_index_ = 0;
+    if (!window_open_) {
+        cv::namedWindow("YOLO26", cv::WINDOW_NORMAL);
+        window_open_ = true;
+    }
+}
 
-    camera.close();
-    return 0;
+void DetectManagement::close() {
+    frame_index_ = 0;
+    if (!window_open_) return;
+    window_open_ = false;
+    try {
+        cv::destroyWindow("YOLO26");
+    } catch (const cv::Exception&) {
+    }
+}
+
+void DetectManagement::process(const cv::Mat& bgr) {
+    if (!window_open_ || !preprocessor_ || !detector_)
+        throw std::runtime_error("detect pipeline is not open");
+
+    const cv::Mat prepared = preprocessor_->process(bgr);
+    const auto detections = detector_->infer(prepared);
+
+    cv::Mat visualization = prepared.clone();
+    Yolo26OB::draw(visualization, detections);
+    cv::imshow("YOLO26", visualization);
+
+    if (frame_index_ % 30 == 0) {
+        std::cout << "frame " << frame_index_ << ": ";
+        print_detections(detections);
+        print_timing(detector_->last_timing());
+    }
+    ++frame_index_;
 }

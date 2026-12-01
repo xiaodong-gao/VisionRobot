@@ -3,7 +3,7 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/imgproc.hpp>
 
-// 检测前处理：把相机帧整理成连续 BGR，并在亮度通道做 CLAHE。
+// Detection preprocess: make the camera frame a continuous BGR image and run CLAHE on the luminance channel.
 class ImagePreprocessor {
 public:
     ImagePreprocessor();

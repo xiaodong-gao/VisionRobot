@@ -1,26 +1,14 @@
 #include "MVSCamera.h"
+#include "../logger/Logger.h"
 
 #include <cstdint>
 #include <cstring>
-#include <iostream>
 #include <limits>
 #include <sstream>
 #include <string>
 #include <opencv2/imgproc.hpp>
 
 namespace {
-    void log_info(const std::string& message) {
-        std::cout << "[MVS] " << message << std::endl;
-    }
-
-    void log_warn(const std::string& message) {
-        std::cerr << "[MVS][warn] " << message << std::endl;
-    }
-
-    void log_error(const std::string& message) {
-        std::cerr << "[MVS][error] " << message << std::endl;
-    }
-
     std::string hex_code(int code) {
         std::ostringstream stream;
         stream << "0x" << std::hex << static_cast<unsigned int>(code);
@@ -97,22 +85,22 @@ namespace {
 
 MVSCamera::MVSCamera()
     : CameraBase() {
-    log_info("MVSCamera created.");
+    Logger::instance().info("MVSCamera created.");
 }
 
 MVSCamera::~MVSCamera() {
-    log_info("Destroying MVSCamera...");
+    Logger::instance().info("Destroying MVSCamera...");
     close();
     if (handle_) {
         MV_CC_DestroyHandle(handle_);
-        log_info("Camera handle destroyed.");
+        Logger::instance().info("Camera handle destroyed.");
         handle_ = nullptr;
     }
 }
 
 CameraStatusCode MVSCamera::init(void* ptr, bool configuration_file_status, const std::string& configuration_file_path) {
     if (!ptr) {
-        log_error("MVSCamera init failed: device info pointer is null.");
+        Logger::instance().error("MVSCamera init failed: device info pointer is null.");
         return CameraStatusCode::FAILED;
     }
 
@@ -120,16 +108,16 @@ CameraStatusCode MVSCamera::init(void* ptr, bool configuration_file_status, cons
     configuration_file_status_ = configuration_file_status;
     configuration_file_path_ = configuration_file_path;
 
-    log_info("Creating camera handle... Config file: " + configuration_file_path
+    Logger::instance().info("Creating camera handle... Config file: " + configuration_file_path
         + ", Status: " + (configuration_file_status_ ? "true" : "false"));
 
     int ret = MV_CC_CreateHandle(&handle_, pDeviceInfo_);
     if (ret != MV_OK) {
-        log_error("MVSCamera create handle failed, error code: " + std::to_string(ret));
+        Logger::instance().error("MVSCamera create handle failed, error code: " + std::to_string(ret));
         return CameraStatusCode::FAILED;
     }
 
-    log_info("MVSCamera handle created successfully.");
+    Logger::instance().info("MVSCamera handle created successfully.");
     return CameraStatusCode::SUCCESS;
 }
 
@@ -141,23 +129,23 @@ void MVSCamera::set_capture_size(int width, int height, int channels) {
 
 CameraStatusCode MVSCamera::open() {
     if (!handle_) {
-        log_error("MVSCamera open failed: handle is null.");
+        Logger::instance().error("MVSCamera open failed: handle is null.");
         return CameraStatusCode::FAILED;
     }
 
     if (is_opened_.load(std::memory_order_acquire)) return CameraStatusCode::SUCCESS;
-    log_info("Opening camera...");
+    Logger::instance().info("Opening camera...");
     int ret = MV_CC_OpenDevice(handle_);
     if (ret != MV_OK) {
-        log_error("MVSCamera open device failed, error code: " + std::to_string(ret));
+        Logger::instance().error("MVSCamera open device failed, error code: " + std::to_string(ret));
         return CameraStatusCode::FAILED;
     }
 
     if (configuration_file_status_) {
-        log_info("Loading camera configuration file: " + configuration_file_path_);
+        Logger::instance().info("Loading camera configuration file: " + configuration_file_path_);
         ret = MV_CC_FeatureLoad(handle_, configuration_file_path_.c_str());
         if (ret != MV_OK) {
-            log_error("MVSCamera load configuration failed, error code: " + std::to_string(ret));
+            Logger::instance().error("MVSCamera load configuration failed, error code: " + std::to_string(ret));
             MV_CC_CloseDevice(handle_);
             return CameraStatusCode::FAILED;
         }
@@ -169,22 +157,22 @@ CameraStatusCode MVSCamera::open() {
         const int ret_h = MV_CC_SetIntValueEx(handle_, "Height",
             static_cast<int64_t>(capture_height_));
         if (ret_w != MV_OK || ret_h != MV_OK) {
-            log_warn("MVSCamera set capture size " + std::to_string(capture_width_) + "x"
+            Logger::instance().warn("MVSCamera set capture size " + std::to_string(capture_width_) + "x"
                 + std::to_string(capture_height_) + " failed (W=" + hex_code(ret_w)
                 + " H=" + hex_code(ret_h) + "), frames will be resized");
         } else {
-            log_info("MVSCamera capture size set to " + std::to_string(capture_width_) + "x"
+            Logger::instance().info("MVSCamera capture size set to " + std::to_string(capture_width_) + "x"
                 + std::to_string(capture_height_) + "x" + std::to_string(capture_channels_));
         }
     }
 
     ret = MV_CC_SetGrabStrategy(handle_, MV_GrabStrategy_LatestImagesOnly);
     if (ret != MV_OK) {
-        log_warn("MVSCamera latest-frame strategy unavailable, error code: " + std::to_string(ret));
+        Logger::instance().warn("MVSCamera latest-frame strategy unavailable, error code: " + std::to_string(ret));
     }
 
     is_opened_.store(true, std::memory_order_release);
-    log_info("MVSCamera opened successfully.");
+    Logger::instance().info("MVSCamera opened successfully.");
     return CameraStatusCode::SUCCESS;
 }
 
@@ -197,15 +185,15 @@ CameraStatusCode MVSCamera::close() {
     if (!is_opened_.load(std::memory_order_acquire)) return CameraStatusCode::SUCCESS;
 
     const CameraStatusCode stop_status = stop();
-    log_info("Closing camera device...");
+    Logger::instance().info("Closing camera device...");
     const int ret = MV_CC_CloseDevice(handle_);
     is_opened_.store(false, std::memory_order_release);
     is_grabbing_.store(false, std::memory_order_release);
     if (ret != MV_OK) {
-        log_error("MVSCamera close failed, error code: " + std::to_string(ret));
+        Logger::instance().error("MVSCamera close failed, error code: " + std::to_string(ret));
         return CameraStatusCode::FAILED;
     }
-    log_info("MVSCamera closed successfully.");
+    Logger::instance().info("MVSCamera closed successfully.");
     return stop_status == CameraStatusCode::FAILED ? CameraStatusCode::FAILED
                                                    : CameraStatusCode::SUCCESS;
 }
@@ -255,7 +243,7 @@ CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
         return CameraStatusCode::INVALID_PARAMETER;
     }
     if (image.capacity > 0 && dest_bytes > image.capacity) {
-        log_error("MVSCamera get_image failed: buffer too small ("
+        Logger::instance().error("MVSCamera get_image failed: buffer too small ("
             + std::to_string(image.capacity) + " < " + std::to_string(dest_bytes) + ")");
         return CameraStatusCode::INVALID_PARAMETER;
     }
@@ -269,7 +257,7 @@ CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
         return CameraStatusCode::NO_NEW_FRAME;
     }
     if (get_ret != MV_OK || !frame.pBufAddr) {
-        log_error("MVSCamera get image buffer failed, error code: " + std::to_string(get_ret));
+        Logger::instance().error("MVSCamera get image buffer failed, error code: " + std::to_string(get_ret));
         return CameraStatusCode::FAILED;
     }
 
@@ -299,7 +287,7 @@ CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
             dest_c == 1 ? CV_8UC1 : CV_8UC3);
         if (!convertFrameToBuffer(handle_, frame, src_w, src_h, dest_c,
                 converted.data, src_bytes)) {
-            log_error("MVSCamera pixel conversion failed, source type: "
+            Logger::instance().error("MVSCamera pixel conversion failed, source type: "
                 + std::to_string(static_cast<unsigned int>(info.enPixelType)));
             return CameraStatusCode::FAILED;
         }
@@ -309,14 +297,14 @@ CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
     }
 
     if (!copied) {
-        log_error("MVSCamera pixel conversion failed, source type: "
+        Logger::instance().error("MVSCamera pixel conversion failed, source type: "
             + std::to_string(static_cast<unsigned int>(info.enPixelType)));
         return CameraStatusCode::FAILED;
     }
 
     const int free_ret = frame_guard.release();
     if (free_ret != MV_OK) {
-        log_error("MVSCamera free image buffer failed, error code: " + std::to_string(free_ret));
+        Logger::instance().error("MVSCamera free image buffer failed, error code: " + std::to_string(free_ret));
         return CameraStatusCode::FAILED;
     }
     return CameraStatusCode::SUCCESS;
@@ -324,7 +312,7 @@ CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
 
 CameraStatusCode MVSCamera::set_camera_exposure(float exposure_value) {
     if (!handle_) return CameraStatusCode::FAILED;
-    log_info("Setting exposure to: " + std::to_string(exposure_value));
+    Logger::instance().info("Setting exposure to: " + std::to_string(exposure_value));
     int ret = MV_CC_SetFloatValue(handle_, "ExposureTime", exposure_value);
     return (ret == MV_OK) ? CameraStatusCode::SUCCESS : CameraStatusCode::FAILED;
 }
@@ -335,13 +323,13 @@ CameraStatusCode MVSCamera::get_camera_exposure(float& exposure_value) {
     int ret = MV_CC_GetFloatValue(handle_, "ExposureTime", &val);
     if (ret != MV_OK) return CameraStatusCode::FAILED;
     exposure_value = val.fCurValue;
-    log_info("Current exposure: " + std::to_string(exposure_value));
+    Logger::instance().info("Current exposure: " + std::to_string(exposure_value));
     return CameraStatusCode::SUCCESS;
 }
 
 CameraStatusCode MVSCamera::set_camera_trigger(const std::string& trigger_mode) {
     if (!handle_) return CameraStatusCode::FAILED;
-    log_info("Setting trigger mode: " + trigger_mode);
+    Logger::instance().info("Setting trigger mode: " + trigger_mode);
     int mode = (trigger_mode == "on") ? 1 : 0;
     int ret = MV_CC_SetEnumValue(handle_, "TriggerMode", mode);
     return (ret == MV_OK) ? CameraStatusCode::SUCCESS : CameraStatusCode::FAILED;
@@ -353,13 +341,13 @@ CameraStatusCode MVSCamera::get_camera_trigger(std::string& trigger_mode) {
     int ret = MV_CC_GetEnumValue(handle_, "TriggerMode", &val);
     if (ret != MV_OK) return CameraStatusCode::FAILED;
     trigger_mode = (val.nCurValue == 1) ? "on" : "off";
-    log_info("Current trigger mode: " + trigger_mode);
+    Logger::instance().info("Current trigger mode: " + trigger_mode);
     return CameraStatusCode::SUCCESS;
 }
 
 CameraStatusCode MVSCamera::set_camera_fps(int camera_fps) {
     if (!handle_) return CameraStatusCode::FAILED;
-    log_info("Setting FPS to: " + std::to_string(camera_fps));
+    Logger::instance().info("Setting FPS to: " + std::to_string(camera_fps));
     int ret = MV_CC_SetFloatValue(handle_, "AcquisitionFrameRate", static_cast<float>(camera_fps));
     return (ret == MV_OK) ? CameraStatusCode::SUCCESS : CameraStatusCode::FAILED;
 }
@@ -370,7 +358,7 @@ CameraStatusCode MVSCamera::get_camera_fps(int& camera_fps) {
     int ret = MV_CC_GetFloatValue(handle_, "AcquisitionFrameRate", &val);
     if (ret != MV_OK) return CameraStatusCode::FAILED;
     camera_fps = static_cast<int>(val.fCurValue);
-    log_info("Current FPS: " + std::to_string(camera_fps));
+    Logger::instance().info("Current FPS: " + std::to_string(camera_fps));
     return CameraStatusCode::SUCCESS;
 }
 
@@ -386,7 +374,7 @@ CameraStatusCode MVSCamera::frame_size(int& width, int& height) const {
         || width_value.nCurValue <= 0 || height_value.nCurValue <= 0
         || width_value.nCurValue > std::numeric_limits<int>::max()
         || height_value.nCurValue > std::numeric_limits<int>::max()) {
-        log_error("MVSCamera query frame size failed, W=" + std::to_string(width_ret)
+        Logger::instance().error("MVSCamera query frame size failed, W=" + std::to_string(width_ret)
             + " H=" + std::to_string(height_ret));
         return CameraStatusCode::FAILED;
     }

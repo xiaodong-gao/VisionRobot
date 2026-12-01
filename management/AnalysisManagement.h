@@ -1,18 +1,27 @@
 #ifndef ANALYSISMANAGEMENT_H
 #define ANALYSISMANAGEMENT_H
 
-#include <string>
+#include "../cv/FlowEstimator.h"
 
-// 打开相机并连续取流，对每一帧做光流分析。
+#include <memory>
+
+// Optical flow for frames supplied by TaskManagement. This class does not open the camera.
 class AnalysisManagement {
 public:
     AnalysisManagement() = default;
-    ~AnalysisManagement() = default;
+    ~AnalysisManagement();
 
     AnalysisManagement(const AnalysisManagement&) = delete;
     AnalysisManagement& operator=(const AnalysisManagement&) = delete;
 
-    int run(const std::string& camera_selector);
+    void open();
+    void process(const cv::Mat& bgr);
+    void close();
+
+private:
+    std::unique_ptr<FlowEstimator> estimator_;
+    int frame_index_ = 0;
+    bool opened_ = false;
 };
 
 #endif // ANALYSISMANAGEMENT_H
