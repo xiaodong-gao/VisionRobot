@@ -37,10 +37,18 @@ public:
 
     FlowEstimator();
 
+    // Large Mats share internal buffers. arrowImage uses one of two slots and
+    // stays valid through the next process(); the call after that reuses it.
     FlowOutput process(const cv::Mat& bgr, const cv::Mat& gray);
     void save(const FlowOutput& output) const;
 
 private:
+
+    void buildIllumination(const cv::Mat& gray, cv::Mat& dark, cv::Mat& over, cv::Mat& valid) const;
+    void ensureGrid(int rows, int cols);
+    void buildReliableMask(const cv::Mat& prevEnhancedImage, const cv::Mat& currEnhancedImage,
+        const cv::Mat& prevValidImage, const cv::Mat& currValidImage,
+        const cv::Mat& flowX, const cv::Mat& flowY);
 
     int maxWorkWidth = 1280;
     int darkThreshold = 5;
@@ -53,8 +61,38 @@ private:
 
     cv::Ptr<cv::CLAHE> clahe;
     cv::Ptr<cv::DISOpticalFlow> dis;
+    cv::Mat erodeKernel_;
     cv::Mat prevEnhanced;
     cv::Mat prevValid;
     cv::Mat forwardFlow;
     cv::Mat backwardFlow;
+
+    cv::Mat workBgr_;
+    cv::Mat workGray_;
+    cv::Mat enhanced_[2];
+    cv::Mat valid_[2];
+    cv::Mat dark_;
+    cv::Mat over_;
+    cv::Mat arrow_[2];
+    int arrowIndex_ = 0;
+    int writeIndex_ = 0;
+
+    cv::Mat gridX_;
+    cv::Mat gridY_;
+    cv::Mat mapX_;
+    cv::Mat mapY_;
+    cv::Mat flowX_;
+    cv::Mat flowY_;
+    cv::Mat sampledBackward_;
+    cv::Mat sampledValid_;
+    cv::Mat warpedCurrent_;
+    cv::Mat backX_;
+    cv::Mat backY_;
+    cv::Mat sumX_;
+    cv::Mat sumY_;
+    cv::Mat fbError_;
+    cv::Mat fbOk_;
+    cv::Mat residual_;
+    cv::Mat photoOk_;
+    cv::Mat reliable_;
 };

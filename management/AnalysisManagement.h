@@ -15,13 +15,13 @@ public:
     AnalysisManagement& operator=(const AnalysisManagement&) = delete;
 
     void open();
-    void process(const cv::Mat& bgr);
+    // Arrow image. The GUI thread may show it while the next frame is computed.
+    cv::Mat process(const cv::Mat& bgr);
     void close();
 
 private:
     std::unique_ptr<FlowEstimator> estimator_;
     int frame_index_ = 0;
-    bool opened_ = false;
 };
 
 #endif // ANALYSISMANAGEMENT_H

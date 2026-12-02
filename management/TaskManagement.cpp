@@ -1,13 +1,20 @@
 #include "TaskManagement.h"
 
+#include "ProcessorSchedule.h"
 #include "../camera/MVSCamera.h"
 #include "../logger/Logger.h"
 
+#include <atomic>
+#include <chrono>
 #include <cctype>
+#include <condition_variable>
+#include <cstdint>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <opencv2/core/mat.hpp>
@@ -125,8 +132,9 @@ public:
         if (status == CameraStatusCode::NO_NEW_FRAME) return false;
         require_camera(status, "get image");
 
-        cv::Mat wrapped(height_, width_, CV_8UC3, buffer_.data());
-        bgr = wrapped.clone();
+        // Header only. Pixel data stays in buffer_ until the next grab, so the
+        // caller must finish reading this frame inside the current loop turn.
+        bgr = cv::Mat(height_, width_, CV_8UC3, buffer_.data());
         return true;
     }
 
@@ -201,29 +209,169 @@ int TaskManagement::run(TaskMode mode) {
     try {
         Logger::instance().init("vision_robot.log");
         print_usage();
+        ProcessorSchedule::configure_pool();
+        ProcessorSchedule::bind_thread(L"Playback");
 
-        OpenedCamera camera;
-        camera.open("0");
-        activate(mode);
+        std::atomic<TaskMode> requested{mode};
+        std::atomic<bool> quit{false};
+        std::atomic<uint64_t> gui_seen{0};
+        std::exception_ptr worker_error;
 
-        while (true) {
-            cv::Mat frame;
-            if (camera.grab(frame, 1000)) {
-                if (active_ == TaskMode::Analysis) analysis_.process(frame);
-                else detect_.process(frame);
+        struct Publication {
+            std::mutex mutex;
+            std::condition_variable cv;
+            cv::Mat image;
+            TaskMode mode = TaskMode::Analysis;
+            uint64_t generation = 0;
+        } publication;
+
+        std::thread worker([&] {
+            ProcessorSchedule::bind_thread(L"Capture");
+            uint64_t published = 0;
+            auto wait_until_shown = [&](uint64_t generation) {
+                while (gui_seen.load() < generation)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            };
+            auto finish = [&] {
+                wait_until_shown(published);
+                shutdown();
+                detect_.release();
+            };
+            try {
+                OpenedCamera camera;
+                camera.open("0");
+                TaskMode running = requested.load();
+                activate(running);
+
+                while (!quit.load()) {
+                    const TaskMode want = requested.load();
+                    if (want != running) {
+                        wait_until_shown(published);
+                        if (quit.load())
+                            break;
+                        activate(want);
+                        running = want;
+                    }
+
+                    // One displayed frame may still be on the GUI thread. The
+                    // buffer behind that is the one this call will reuse only
+                    // after the GUI has moved on.
+                    while (!quit.load() && published > gui_seen.load() + 1)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    if (quit.load())
+                        break;
+
+                    cv::Mat frame;
+                    if (!camera.grab(frame, 50))
+                        continue;
+
+                    const cv::Mat shown = running == TaskMode::Analysis
+                        ? analysis_.process(frame)
+                        : detect_.process(frame);
+                    {
+                        std::lock_guard lock(publication.mutex);
+                        publication.image = shown;
+                        publication.mode = running;
+                        publication.generation = ++published;
+                    }
+                    publication.cv.notify_one();
+                }
+                finish();
+                camera.close();
+            } catch (...) {
+                worker_error = std::current_exception();
+                publication.cv.notify_all();
+                try {
+                    finish();
+                } catch (...) {
+                }
+                quit.store(true);
+                publication.cv.notify_all();
             }
+        });
+
+        struct JoinGuard {
+            std::thread& worker;
+            std::atomic<bool>& quit;
+            std::atomic<uint64_t>& gui_seen;
+            std::condition_variable& cv;
+            ~JoinGuard() {
+                quit.store(true);
+                gui_seen.store(UINT64_MAX);
+                cv.notify_all();
+                if (worker.joinable())
+                    worker.join();
+            }
+        } join_guard{worker, quit, gui_seen, publication.cv};
+
+        bool window_open = false;
+        TaskMode window_mode = mode;
+        const auto show = [&](TaskMode shown, const cv::Mat& image) {
+            const char* name = shown == TaskMode::Analysis ? "Flow" : "YOLO26";
+            const char* other = shown == TaskMode::Analysis ? "YOLO26" : "Flow";
+            if (!window_open || window_mode != shown) {
+                if (window_open) {
+                    try {
+                        cv::destroyWindow(other);
+                    } catch (const cv::Exception&) {
+                    }
+                }
+                cv::namedWindow(name, cv::WINDOW_NORMAL);
+                window_mode = shown;
+                window_open = true;
+            }
+            if (!image.empty())
+                cv::imshow(name, image);
+        };
+
+        while (!quit.load()) {
+            cv::Mat image;
+            TaskMode shown = window_mode;
+            uint64_t generation = 0;
+            {
+                std::unique_lock lock(publication.mutex);
+                publication.cv.wait_for(lock, std::chrono::milliseconds(30), [&] {
+                    return publication.generation > gui_seen.load() || quit.load();
+                });
+                if (publication.generation > gui_seen.load()) {
+                    image = publication.image;
+                    shown = publication.mode;
+                    generation = publication.generation;
+                }
+            }
+            if (generation > 0)
+                show(shown, image);
+            if (generation > 0)
+                gui_seen.store(generation);
+            if (quit.load())
+                break;
 
             const int key = cv::waitKey(1);
-            if (quit_requested(key)) break;
-            if (key == 'a' || key == 'A') activate(TaskMode::Analysis);
-            else if (key == 'd' || key == 'D') activate(TaskMode::Detect);
+            if (quit_requested(key)) {
+                quit.store(true);
+                publication.cv.notify_all();
+                break;
+            }
+            if (key == 'a' || key == 'A')
+                requested.store(TaskMode::Analysis);
+            else if (key == 'd' || key == 'D')
+                requested.store(TaskMode::Detect);
         }
 
-        shutdown();
-        camera.close();
+        quit.store(true);
+        publication.cv.notify_all();
+        if (window_open) {
+            try {
+                cv::destroyAllWindows();
+            } catch (const cv::Exception&) {
+            }
+        }
+        if (worker_error)
+            std::rethrow_exception(worker_error);
         return 0;
     } catch (const std::exception& e) {
         shutdown();
+        detect_.release();
         std::cerr << "[Error] " << e.what() << '\n';
         return 1;
     }

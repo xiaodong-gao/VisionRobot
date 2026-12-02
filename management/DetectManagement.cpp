@@ -4,8 +4,6 @@
 #include <stdexcept>
 #include <vector>
 
-#include <opencv2/highgui.hpp>
-
 namespace {
 
 constexpr const char* kEnginePath = "./models/yolo26n.engine";
@@ -30,7 +28,7 @@ void print_timing(const Yolo26OBTiming& timing) {
 }  // namespace
 
 DetectManagement::~DetectManagement() {
-    close();
+    release();
 }
 
 void DetectManagement::open() {
@@ -42,32 +40,27 @@ void DetectManagement::open() {
             Yolo26OBConfig{kEnginePath, "images", "output0", kConfidence});
     }
     frame_index_ = 0;
-    if (!window_open_) {
-        cv::namedWindow("YOLO26", cv::WINDOW_NORMAL);
-        window_open_ = true;
-    }
 }
 
 void DetectManagement::close() {
     frame_index_ = 0;
-    if (!window_open_) return;
-    window_open_ = false;
-    try {
-        cv::destroyWindow("YOLO26");
-    } catch (const cv::Exception&) {
-    }
 }
 
-void DetectManagement::process(const cv::Mat& bgr) {
-    if (!window_open_ || !preprocessor_ || !detector_)
+void DetectManagement::release() {
+    frame_index_ = 0;
+    detector_.reset();
+    preprocessor_.reset();
+}
+
+cv::Mat DetectManagement::process(const cv::Mat& bgr) {
+    if (!preprocessor_ || !detector_)
         throw std::runtime_error("detect pipeline is not open");
 
-    const cv::Mat prepared = preprocessor_->process(bgr);
+    // infer copies pixels before draw writes boxes. The preprocessor keeps a
+    // second buffer, so the GUI can still read this image on the next frame.
+    cv::Mat prepared = preprocessor_->process(bgr);
     const auto detections = detector_->infer(prepared);
-
-    cv::Mat visualization = prepared.clone();
-    Yolo26OB::draw(visualization, detections);
-    cv::imshow("YOLO26", visualization);
+    Yolo26OB::draw(prepared, detections);
 
     if (frame_index_ % 30 == 0) {
         std::cout << "frame " << frame_index_ << ": ";
@@ -75,4 +68,5 @@ void DetectManagement::process(const cv::Mat& bgr) {
         print_timing(detector_->last_timing());
     }
     ++frame_index_;
+    return prepared;
 }

@@ -16,14 +16,16 @@ public:
     DetectManagement& operator=(const DetectManagement&) = delete;
 
     void open();
-    void process(const cv::Mat& bgr);
+    // Annotated image. The GUI thread may show it while the next frame is computed.
+    cv::Mat process(const cv::Mat& bgr);
     void close();
+    // Drops the TensorRT engine. Call this on the thread that created it.
+    void release();
 
 private:
     std::unique_ptr<ImagePreprocessor> preprocessor_;
     std::unique_ptr<Yolo26OB> detector_;
     int frame_index_ = 0;
-    bool window_open_ = false;
 };
 
 #endif // DETECTMANAGEMENT_H

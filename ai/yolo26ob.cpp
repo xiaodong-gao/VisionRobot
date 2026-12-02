@@ -114,7 +114,14 @@ public:
         }
         if (max_batch <= 0) throw std::runtime_error("invalid engine batch size");
 
-        check_cuda(cudaStreamCreate(&stream), "cudaStreamCreate");
+        int least_priority = 0;
+        int greatest_priority = 0;
+        check_cuda(cudaDeviceGetStreamPriorityRange(&least_priority, &greatest_priority),
+            "cudaDeviceGetStreamPriorityRange");
+        // Non-blocking keeps this stream off the legacy default stream.
+        // greatest_priority is the smallest number and the highest CUDA priority.
+        check_cuda(cudaStreamCreateWithPriority(&stream, cudaStreamNonBlocking, greatest_priority),
+            "cudaStreamCreateWithPriority");
         check_cuda(cudaMalloc(&device_input,
             static_cast<size_t>(max_batch) * 3 * net_height * net_width * sizeof(float)),
             "cudaMalloc(input)");
@@ -134,6 +141,7 @@ public:
 
         contexts.reserve(max_batch);
         for (int i = 0; i < max_batch; ++i) contexts.emplace_back(std::make_unique<ImageContext>());
+        bindings.assign(static_cast<size_t>(engine->num_io()), nullptr);
         for (cudaEvent_t* event : {&pre_start, &pre_end, &infer_start, &infer_end,
                                    &post_start, &post_end})
             check_cuda(cudaEventCreate(event), "cudaEventCreate");
@@ -168,7 +176,7 @@ public:
             check_cuda(cudaEventRecord(pre_end, stream), "cudaEventRecord(pre_end)");
 
             check_cuda(cudaEventRecord(infer_start, stream), "cudaEventRecord(infer_start)");
-            std::vector<void*> bindings(engine->num_io(), nullptr);
+            std::fill(bindings.begin(), bindings.end(), nullptr);
             bindings[input_index] = device_input;
             bindings[output_index] = device_output;
             if (!engine->forward(bindings, stream)) throw std::runtime_error("TensorRT enqueueV3 failed");
@@ -212,9 +220,13 @@ public:
         context.affine.compute(image.cols, image.rows, net_width, net_height);
         context.reserve(image.cols, image.rows);
         const size_t row_bytes = static_cast<size_t>(image.cols) * 3;
-        for (int y = 0; y < image.rows; ++y)
-            std::memcpy(context.host_image() + static_cast<size_t>(y) * row_bytes,
-                        image.ptr(y), row_bytes);
+        if (image.isContinuous()) {
+            std::memcpy(context.host_image(), image.ptr(), row_bytes * static_cast<size_t>(image.rows));
+        } else {
+            for (int y = 0; y < image.rows; ++y)
+                std::memcpy(context.host_image() + static_cast<size_t>(y) * row_bytes,
+                            image.ptr(y), row_bytes);
+        }
         std::memcpy(context.host_d2i(), context.affine.d2i, sizeof(context.affine.d2i));
 
         check_cuda(cudaMemcpyAsync(context.device_image(), context.host_image(),
@@ -264,6 +276,7 @@ public:
     Detection* host_detections = nullptr;
     int* host_counts = nullptr;
     std::vector<std::unique_ptr<ImageContext>> contexts;
+    std::vector<void*> bindings;
     cudaEvent_t pre_start = nullptr, pre_end = nullptr;
     cudaEvent_t infer_start = nullptr, infer_end = nullptr;
     cudaEvent_t post_start = nullptr, post_end = nullptr;

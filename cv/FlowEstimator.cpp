@@ -13,138 +13,6 @@ using namespace std;
 
 namespace {
 
-struct IlluminationMasks
-{
-    Mat dark;
-    Mat over;
-    Mat valid;
-};
-
-IlluminationMasks detectIllumination(
-    const Mat& gray,
-    int darkThreshold,
-    int overexposeThreshold,
-    int maskErodeSize)
-{
-    IlluminationMasks result;
-
-    compare(gray, darkThreshold, result.dark, CMP_LE);
-    compare(gray, overexposeThreshold, result.over, CMP_GE);
-
-    bitwise_or(result.dark, result.over, result.valid);
-    bitwise_not(result.valid, result.valid);
-
-    Mat kernel = getStructuringElement(
-        MORPH_ELLIPSE,
-        Size(maskErodeSize, maskErodeSize)
-    );
-    erode(result.valid, result.valid, kernel);
-    return result;
-}
-
-Mat fitWorkSize(const Mat& image, int maxWorkWidth, double& scale)
-{
-    if (image.cols <= maxWorkWidth)
-    {
-        scale = 1.0;
-        return image;
-    }
-
-    scale = static_cast<double>(maxWorkWidth) / image.cols;
-    Mat resized;
-    resize(image, resized, Size(), scale, scale, INTER_AREA);
-    return resized;
-}
-
-Mat calculateReliableMask(
-    const Mat& prevEnhanced,
-    const Mat& currEnhanced,
-    const Mat& prevValid,
-    const Mat& currValid,
-    const Mat& forwardFlow,
-    const Mat& backwardFlow,
-    float fbThreshold,
-    int photoThreshold)
-{
-    Mat flowX;
-    Mat flowY;
-    extractChannel(forwardFlow, flowX, 0);
-    extractChannel(forwardFlow, flowY, 1);
-
-    Mat mapX(flowX.size(), CV_32F);
-    Mat mapY(flowY.size(), CV_32F);
-
-    for (int y = 0; y < flowX.rows; ++y)
-    {
-        float* mx = mapX.ptr<float>(y);
-        float* my = mapY.ptr<float>(y);
-        const float* fx = flowX.ptr<float>(y);
-        const float* fy = flowY.ptr<float>(y);
-
-        for (int x = 0; x < flowX.cols; ++x)
-        {
-            mx[x] = static_cast<float>(x) + fx[x];
-            my[x] = static_cast<float>(y) + fy[x];
-        }
-    }
-
-    Mat sampledBackward;
-    remap(
-        backwardFlow,
-        sampledBackward,
-        mapX,
-        mapY,
-        INTER_LINEAR,
-        BORDER_CONSTANT,
-        Scalar(0, 0)
-    );
-
-    Mat sampledCurrValid;
-    remap(
-        currValid,
-        sampledCurrValid,
-        mapX,
-        mapY,
-        INTER_NEAREST,
-        BORDER_CONSTANT,
-        Scalar(0)
-    );
-
-    Mat warpedCurrent;
-    remap(
-        currEnhanced,
-        warpedCurrent,
-        mapX,
-        mapY,
-        INTER_LINEAR,
-        BORDER_CONSTANT,
-        Scalar(0)
-    );
-
-    Mat backX;
-    Mat backY;
-    extractChannel(sampledBackward, backX, 0);
-    extractChannel(sampledBackward, backY, 1);
-
-    Mat fbError;
-    magnitude(flowX + backX, flowY + backY, fbError);
-
-    Mat fbOk;
-    compare(fbError, fbThreshold, fbOk, CMP_LE);
-
-    Mat residual;
-    absdiff(prevEnhanced, warpedCurrent, residual);
-
-    Mat photoOk;
-    compare(residual, photoThreshold, photoOk, CMP_LE);
-
-    Mat reliable;
-    bitwise_and(prevValid, sampledCurrValid, reliable);
-    bitwise_and(reliable, fbOk, reliable);
-    bitwise_and(reliable, photoOk, reliable);
-    return reliable;
-}
-
 Mat visualizeFlow(
     const Mat& flowX,
     const Mat& flowY,
@@ -213,6 +81,7 @@ void drawFlowArrows(
 FlowEstimator::FlowEstimator()
 {
     clahe = createCLAHE(2.0, Size(8, 8));
+    erodeKernel_ = getStructuringElement(MORPH_ELLIPSE, Size(maskErodeSize, maskErodeSize));
 
     dis = DISOpticalFlow::create(DISOpticalFlow::PRESET_MEDIUM);
     dis->setFinestScale(1);
@@ -222,6 +91,65 @@ FlowEstimator::FlowEstimator()
     dis->setVariationalRefinementIterations(3);
 }
 
+void FlowEstimator::buildIllumination(const Mat& gray, Mat& dark, Mat& over, Mat& valid) const
+{
+    compare(gray, darkThreshold, dark, CMP_LE);
+    compare(gray, overexposeThreshold, over, CMP_GE);
+    bitwise_or(dark, over, valid);
+    bitwise_not(valid, valid);
+    erode(valid, valid, erodeKernel_);
+}
+
+void FlowEstimator::ensureGrid(int rows, int cols)
+{
+    if (gridX_.rows == rows && gridX_.cols == cols && gridX_.type() == CV_32F)
+        return;
+
+    gridX_.create(rows, cols, CV_32F);
+    gridY_.create(rows, cols, CV_32F);
+    for (int y = 0; y < rows; ++y)
+    {
+        float* gx = gridX_.ptr<float>(y);
+        float* gy = gridY_.ptr<float>(y);
+        for (int x = 0; x < cols; ++x)
+        {
+            gx[x] = static_cast<float>(x);
+            gy[x] = static_cast<float>(y);
+        }
+    }
+}
+
+void FlowEstimator::buildReliableMask(
+    const Mat& prevEnhancedImage,
+    const Mat& currEnhancedImage,
+    const Mat& prevValidImage,
+    const Mat& currValidImage,
+    const Mat& flowX,
+    const Mat& flowY)
+{
+    ensureGrid(flowX.rows, flowX.cols);
+    add(gridX_, flowX, mapX_);
+    add(gridY_, flowY, mapY_);
+
+    remap(backwardFlow, sampledBackward_, mapX_, mapY_, INTER_LINEAR, BORDER_CONSTANT, Scalar(0, 0));
+    remap(currValidImage, sampledValid_, mapX_, mapY_, INTER_NEAREST, BORDER_CONSTANT, Scalar(0));
+    remap(currEnhancedImage, warpedCurrent_, mapX_, mapY_, INTER_LINEAR, BORDER_CONSTANT, Scalar(0));
+
+    extractChannel(sampledBackward_, backX_, 0);
+    extractChannel(sampledBackward_, backY_, 1);
+    add(flowX, backX_, sumX_);
+    add(flowY, backY_, sumY_);
+    magnitude(sumX_, sumY_, fbError_);
+    compare(fbError_, fbThreshold, fbOk_, CMP_LE);
+
+    absdiff(prevEnhancedImage, warpedCurrent_, residual_);
+    compare(residual_, photoThreshold, photoOk_, CMP_LE);
+
+    bitwise_and(prevValidImage, sampledValid_, reliable_);
+    bitwise_and(reliable_, fbOk_, reliable_);
+    bitwise_and(reliable_, photoOk_, reliable_);
+}
+
 FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
 {
     TickMeter timer;
@@ -229,82 +157,87 @@ FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
 
     FlowOutput output;
 
-    output.workBgr = fitWorkSize(bgr, maxWorkWidth, output.scale);
+    if (bgr.cols <= maxWorkWidth)
+    {
+        output.scale = 1.0;
+        output.workBgr = bgr;
+    }
+    else
+    {
+        output.scale = static_cast<double>(maxWorkWidth) / bgr.cols;
+        resize(bgr, workBgr_, Size(), output.scale, output.scale, INTER_AREA);
+        output.workBgr = workBgr_;
+    }
 
+    const bool grayMatches = gray.type() == CV_8UC1
+        && gray.size() == output.workBgr.size()
+        && gray.isContinuous();
     Mat workGray;
-    if (output.scale == 1.0)
+    if (grayMatches)
         workGray = gray;
     else
-        cvtColor(output.workBgr, workGray, COLOR_BGR2GRAY);
+    {
+        cvtColor(output.workBgr, workGray_, COLOR_BGR2GRAY);
+        workGray = workGray_;
+    }
 
-    IlluminationMasks lightMask = detectIllumination(
-        workGray,
-        darkThreshold,
-        overexposeThreshold,
-        maskErodeSize
-    );
+    Mat& currValid = valid_[writeIndex_];
+    Mat& currEnhanced = enhanced_[writeIndex_];
+    buildIllumination(workGray, dark_, over_, currValid);
 
-    output.darkMask = lightMask.dark;
-    output.overMask = lightMask.over;
+    output.darkMask = dark_;
+    output.overMask = over_;
     output.meanBrightness = mean(workGray)[0];
 
     double total = static_cast<double>(workGray.rows * workGray.cols);
-    output.darkRatio = countNonZero(lightMask.dark) * 100.0 / total;
-    output.overRatio = countNonZero(lightMask.over) * 100.0 / total;
+    output.darkRatio = countNonZero(dark_) * 100.0 / total;
+    output.overRatio = countNonZero(over_) * 100.0 / total;
 
-    clahe->apply(workGray, output.enhanced);
+    clahe->apply(workGray, currEnhanced);
+    output.enhanced = currEnhanced;
 
-    if (prevEnhanced.empty())
+    const bool havePrevious = !prevEnhanced.empty() && prevEnhanced.size() == currEnhanced.size();
+    if (!havePrevious)
     {
-        prevEnhanced = output.enhanced;
-        prevValid = lightMask.valid;
-        output.arrowImage = output.workBgr;
+        prevEnhanced = currEnhanced;
+        prevValid = currValid;
+        cv::Mat& arrow = arrow_[arrowIndex_];
+        arrowIndex_ ^= 1;
+        output.workBgr.copyTo(arrow);
+        output.arrowImage = arrow;
+        writeIndex_ ^= 1;
         timer.stop();
         return output;
     }
 
-    dis->calc(prevEnhanced, output.enhanced, forwardFlow);
-    dis->calc(output.enhanced, prevEnhanced, backwardFlow);
+    dis->calc(prevEnhanced, currEnhanced, forwardFlow);
+    dis->calc(currEnhanced, prevEnhanced, backwardFlow);
 
-    output.reliableMask = calculateReliableMask(
-        prevEnhanced,
-        output.enhanced,
-        prevValid,
-        lightMask.valid,
-        forwardFlow,
-        backwardFlow,
-        fbThreshold,
-        photoThreshold
-    );
+    extractChannel(forwardFlow, flowX_, 0);
+    extractChannel(forwardFlow, flowY_, 1);
+    buildReliableMask(prevEnhanced, currEnhanced, prevValid, currValid, flowX_, flowY_);
+    output.reliableMask = reliable_;
 
-    forwardFlow.setTo(Scalar(0, 0), output.reliableMask == 0);
-    extractChannel(forwardFlow, output.flowX, 0);
-    extractChannel(forwardFlow, output.flowY, 1);
+    forwardFlow.setTo(Scalar(0, 0), reliable_ == 0);
+    flowX_.setTo(0, reliable_ == 0);
+    flowY_.setTo(0, reliable_ == 0);
+    output.flowX = flowX_;
+    output.flowY = flowY_;
 
-    int validCount = countNonZero(output.reliableMask);
+    int validCount = countNonZero(reliable_);
     if (validCount > 0)
     {
-        Scalar flowMean = mean(forwardFlow, output.reliableMask);
+        Scalar flowMean = mean(forwardFlow, reliable_);
         output.meanX = flowMean[0];
         output.meanY = flowMean[1];
     }
     output.validRatio = validCount * 100.0 / total;
 
-    output.flowColor = visualizeFlow(
-        output.flowX,
-        output.flowY,
-        output.reliableMask,
-        maxFlowDisplay
-    );
-
-    output.arrowImage = output.workBgr.clone();
-    drawFlowArrows(
-        output.arrowImage,
-        output.flowX,
-        output.flowY,
-        output.reliableMask,
-        arrowStep
-    );
+    cv::Mat& arrow = arrow_[arrowIndex_];
+    arrowIndex_ ^= 1;
+    output.workBgr.copyTo(arrow);
+    drawFlowArrows(arrow, flowX_, flowY_, reliable_, arrowStep);
+    output.arrowImage = arrow;
 
     timer.stop();
     double elapsed = timer.getTimeMilli();
@@ -348,8 +281,9 @@ FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
         2
     );
 
-    prevEnhanced = output.enhanced;
-    prevValid = lightMask.valid;
+    prevEnhanced = currEnhanced;
+    prevValid = currValid;
+    writeIndex_ ^= 1;
     output.ready = true;
     return output;
 }
@@ -360,7 +294,10 @@ void FlowEstimator::save(const FlowOutput& output) const
     imwrite("enhanced.png", output.enhanced);
     imwrite("dark_mask.png", output.darkMask);
     imwrite("over_mask.png", output.overMask);
-    imwrite("flow.png", output.flowColor);
+    Mat flowColor = output.flowColor;
+    if (flowColor.empty() && !output.flowX.empty() && !output.flowY.empty())
+        flowColor = visualizeFlow(output.flowX, output.flowY, output.reliableMask, maxFlowDisplay);
+    imwrite("flow.png", flowColor);
     imwrite("flow_mask.png", output.reliableMask);
 
     FileStorage fs("flow_xy.yml", FileStorage::WRITE);
