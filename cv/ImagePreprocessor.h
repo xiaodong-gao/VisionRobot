@@ -1,21 +1,31 @@
 #pragma once
 
 #include <opencv2/core/mat.hpp>
-#include <opencv2/imgproc.hpp>
 
-// Detection preprocess: make the camera frame a continuous BGR image and run CLAHE on the luminance channel.
+#include <vector>
+
+// Prepares a camera frame for detection.
+// ROI rectangles use the source image coordinate system and are clipped to the frame.
+// With no ROI, the whole image is filtered and enhanced.
 class ImagePreprocessor {
 public:
     ImagePreprocessor();
 
-    // Returned image shares one of two internal buffers. The other buffer is
-    // written on the next call, so a caller may still read this image then.
+    // Replaces the ROI list with one rectangle. Width and height must be positive.
+    void set_roi(const cv::Rect& roi);
+    void add_roi(const cv::Rect& roi);
+    void clear_roi();
+    const std::vector<cv::Rect>& rois() const;
+
+    // Full BGR frame. Only the ROI pixels are filtered and enhanced.
+    // The result uses one of two buffers; the next call writes the other buffer.
     cv::Mat process(const cv::Mat& bgr) const;
 
 private:
-    cv::Ptr<cv::CLAHE> clahe_;
-    mutable cv::Mat lab_;
-    mutable cv::Mat luminance_;
+    static void require_roi(const cv::Rect& roi);
+    void enhance(cv::Mat& bgr_region) const;
+
+    std::vector<cv::Rect> rois_;
     mutable cv::Mat enhanced_[2];
     mutable int enhancedSlot_ = 0;
 };

@@ -22,7 +22,9 @@ VisionRobot/
 │   └── MVSCamera.*                  海康 SDK 封装
 ├── cv/
 │   ├── FlowEstimator.*              光流算法与可视化
-│   └── ImagePreprocessor.*          检测前的 Lab-CLAHE
+│   ├── ImageFilter.*                邻域滤波。检测使用 3x3 高斯
+│   ├── ImageEnhancement.*           对比度和细节增强。检测使用 CLAHE
+│   └── ImagePreprocessor.*          按图像坐标 ROI 做高斯滤波和 CLAHE
 ├── ai/
 │   ├── yolo26ob.*                   检测器对外接口（PIMPL）
 │   ├── infer.cu / infer.cuh         TensorRT 10 引擎加载与 enqueueV3
@@ -48,6 +50,8 @@ flowchart TB
     task --> opened["OpenedCamera（TaskManagement.cpp 内部）"]
     analysis --> flow["cv / FlowEstimator"]
     detect --> prep["cv / ImagePreprocessor"]
+    prep --> filt["cv / ImageFilter"]
+    prep --> enh["cv / ImageEnhancement"]
     detect --> yolo["ai / Yolo26OB"]
     yolo --> cuda["preprocess.cu → infer.cu → postprocess.cu"]
     opened --> mvs["camera / MVSCamera"]
@@ -55,7 +59,8 @@ flowchart TB
     mvs --> log["logger / Logger"]
     task --> log
     flow --> opencv["OpenCV"]
-    prep --> opencv
+    filt --> opencv
+    enh --> opencv
     yolo --> trt["TensorRT 10 + CUDA"]
 ```
 
@@ -64,7 +69,7 @@ flowchart TB
 | `main` | 选定启动模式并调用 `TaskManagement::run` | 相机、窗口、算法 |
 | `TaskManagement` | 打开相机、循环取帧、按 `active_` 分发、处理按键、统一异常出口 | 光流公式、TensorRT |
 | `AnalysisManagement` / `DetectManagement` | 打开自己的预览窗口，处理调用方给出的一帧 | 打开或关闭相机 |
-| `FlowEstimator` / `ImagePreprocessor` / `Yolo26OB` | 纯算法：输入 `cv::Mat`，输出结果 | 采集、按键、模式 |
+| `FlowEstimator` / `ImageFilter` / `ImageEnhancement` / `Yolo26OB` | 纯算法：输入 `cv::Mat`，输出结果 | 采集、按键、模式 |
 | `MVSCamera` | SDK 句柄、像素转换、曝光 / 触发 / 帧率 | 枚举设备、选择哪台相机 |
 | `Logger` | 滚动日志文件 | 业务决策 |
 
@@ -76,7 +81,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | `OpenedCamera` / `MVSCamera` | `run` 里 `open("0")` | `run` 正常结束或析构 | 保持打开 |
 | `FlowEstimator` | 每次进入 analysis 的 `open` | `AnalysisManagement::close` | 丢掉，下一帧当作第一帧 |
-| `ImagePreprocessor`、`Yolo26OB` | 第一次进入 detect 的 `open` | `DetectManagement` 析构 | 引擎保留，只关窗口 |
+| `Yolo26OB` | 第一次进入 detect 的 `open` | `DetectManagement::release` | 引擎保留，只关窗口 |
 | OpenCV 窗口 `Flow` / `YOLO26` | 对应 `open` | 对应 `close` | 关掉旧窗口，打开新窗口 |
 | CUDA stream、TensorRT engine | `Yolo26OB` 构造 | `Yolo26OB` 析构 | 随检测器保留 |
 
@@ -115,14 +120,15 @@ flowchart TD
 
 ### 主循环
 
-界面和计算分在两个线程上。计算线程先取当前最新帧，再跑光流或检测。界面线程负责窗口、`imshow` 和按键，所以按键不用等算法跑完。
+取帧、算法、显示和按键在同一个线程里完成。当前任务是 `TaskMode` 枚举，按键先变成 `TaskSignal`，再 `switch` 到对应任务。这一路没有互斥锁。
 
-1. 计算线程 `grab(frame, 50)`。50 ms 内没有新帧就再查一次退出标志，不把空图送进算法。
-2. 有帧时按当前模式调用 `analysis_.process` 或 `detect_.process`。两条流水线都接收调用方已经拥有的 `CV_8UC3` BGR 图，并返回要显示的图。
-3. 界面线程 `cv::waitKey(1)` 读预览窗口按键。
-   - `a` / `A`：切到光流。
-   - `d` / `D`：切到检测。第一次会在计算线程加载 `./models/yolo26n.engine`。
-   - `q` / `Q` / `Esc`（键值 27）：退出循环。
+1. `grab(frame, 1000)`。超时或暂时没有新帧时返回 `false`，循环继续等按键，不把空图送进算法。
+2. 有帧时按 `active_` 调用 `analysis_.process` 或 `detect_.process`，再把返回的图显示出来。
+3. `cv::waitKey(1)` 得到按键，`signal_from_key` 把它收成 `TaskSignal`：
+   - `a` / `A`：`TaskSignal::Analysis`，切到光流。
+   - `d` / `D`：`TaskSignal::Detect`，切到检测。第一次加载 `./models/yolo26n.engine`。
+   - `q` / `Q` / `Esc`：`TaskSignal::Quit`，退出循环。
+   - 其他键：`TaskSignal::None`，任务不变。
 
 `activate` 发现目标模式已经打开时直接返回。否则先 `shutdown`（关掉当前窗口；光流还会释放 `FlowEstimator`），再打开目标流水线，并打印 `mode=analysis` 或 `mode=detect`。
 
@@ -222,7 +228,7 @@ flowchart TD
 
 ## 5. 目标检测流程
 
-第一次 `DetectManagement::open` 创建 `ImagePreprocessor`，并用下面的配置构造 `Yolo26OB`：
+第一次 `DetectManagement::open` 创建 `ImagePreprocessor`，并用下面的配置构造 `Yolo26OB`。每一帧由预处理器按 ROI 滤波和增强，再送进检测。没有设置 ROI 时处理整幅图。ROI 使用相机图像坐标，超出画面的部分会被裁掉：
 
 | 项 | 值 |
 | --- | --- |
@@ -235,10 +241,13 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    frame["相机 BGR"] --> lab["BGR → Lab"]
-    lab --> l["只对 L 通道做 CLAHE 2.0 / 8x8"]
-    l --> bgr["Lab → BGR，尺寸不变"]
-    bgr --> chunk["按 max_batch 切块；实时循环每次一张"]
+    frame["相机 BGR"] --> roi{"已设置 ROI"}
+    roi -->|否| whole["整幅图"]
+    roi -->|是| clip["裁到图像内的矩形"]
+    whole --> gauss["ImageFilter::Gaussian 3x3"]
+    clip --> gauss
+    gauss --> clahe["ImageEnhancement::CLAHE"]
+    clahe --> chunk["按 max_batch 切块；实时循环每次一张"]
     chunk --> letter["GPU letterbox，BGR→RGB，/255，HWC→CHW"]
     letter --> trt["TensorRT enqueueV3"]
     trt --> post["GPU：score 过滤，反映射，夹紧到原图"]
@@ -248,7 +257,7 @@ flowchart TD
     print -->|是| text["打印类别、框、置信度、三段耗时"]
 ```
 
-检测框坐标在 CLAHE 之后的图像上，与相机帧同尺寸。`ImagePreprocessor` 只抽出 L 通道做 CLAHE，a/b 留在 Lab 图里，避免把三个通道各拆开再合并。返回的增强图使用内部缓冲，`infer` 先把像素拷进 pinned memory，再在这张图上画框。实时路径每帧只调用单张 `infer`，内部仍走批处理实现。
+检测框画在增强后的 BGR 上，尺寸与相机帧相同。高斯滤波只去掉细噪声。CLAHE 在 Lab 的 L 通道上拉局部对比度，a/b 保持不动。`infer` 先把像素拷进 pinned memory，再在这张图上画框。实时路径每帧只调用单张 `infer`，内部仍走批处理实现。
 
 ### 引擎约定
 
@@ -354,7 +363,7 @@ results = model.predict(
 
 ## 9. 性能：内存、带宽、延迟、处理机调度
 
-计算线程在处理之前才向相机要最新帧，不用旧帧排队。界面线程同时画上一帧。光流箭头图和检测增强图各有两块缓冲：下一次计算写另一块，界面还在拷贝上一块时不会被盖掉。界面落后超过一帧时，计算线程会等它跟上。优化不改变光流阈值、CLAHE 参数和检测框结果。
+取帧、算法和显示在同一个线程里顺序执行。当前任务由 `TaskMode` 决定，按键先收成 `TaskSignal` 再切换，中间不加锁。光流箭头图和检测增强图仍各有两块缓冲，下一次 `process` 写另一块。优化不改变光流阈值、CLAHE 参数和检测框结果。
 
 | 环节 | 原来每帧多做的事 | 现在 |
 | --- | --- | --- |
@@ -366,17 +375,9 @@ results = model.predict(
 | 检测预处理 | `split` / `merge` 把 L、a、b 各拷两遍，再 `clone` 一张图用来画框 | 只拷 L 通道；画框直接写在增强图上 |
 | 检测上传 | 按行 `memcpy` 到 pinned memory，并每帧分配 bindings | 连续图像一次拷贝；bindings 在加载引擎时分配 |
 
-`FlowEstimator::process` 和 `ImagePreprocessor::process` 返回的大图与内部缓冲共享。箭头图和检测结果各保留两帧，下一次 `process` 写的是另一块。再下一次才会覆写当前这块。
+`FlowEstimator::process` 返回的大图与内部缓冲共享。箭头图保留两帧，下一次 `process` 写的是另一块。检测的滤波和增强每次返回新图，`imshow` 返回后即可释放。
 
-处理机按下面的方式分开：
-
-| 线程 | 调度 | 做什么 |
-| --- | --- | --- |
-| 界面 | MMCSS `Playback`，优先级高于普通线程 | 建窗口、`imshow`、`waitKey`、切换模式 |
-| 计算 | MMCSS `Capture`，优先级高于普通线程 | 打开相机、取最新帧、光流或检测、释放引擎 |
-| OpenCV 线程池 | 数量等于物理核，不按逻辑处理器翻倍 | DIS、remap、颜色转换、CLAHE |
-
-超线程会让两套工人抢同一块缓存和内存带宽，所以线程池不用逻辑处理器数量。DIS 的前向和后向仍然串行：OpenCV 的 `parallel_for_` 是进程里的一把锁，第二套 DIS 并不会真正并行，只会退化成单线程。采集策略仍是 `LatestImagesOnly`。计算忙的时候，新帧留在 SDK 里，下一次 `grab` 拿到的是当时最新的一帧，而不是提前取走的旧帧。
+任务切换在同一线程里用枚举完成：按键变成 `TaskSignal`，`switch` 调用 `activate(TaskMode)`。不使用互斥锁，也不再单独做线程优先级调度。采集策略仍是 `LatestImagesOnly`。算法忙的时候，新帧留在 SDK 里，下一次 `grab` 拿到的是当时最新的一帧。DIS 的前向和后向仍然串行。
 
 检测仍要把整帧从内存搬到 GPU：CLAHE 在 CPU，letterbox 在 GPU。pinned memory 只分配一次，之后按相机分辨率复用。推理用最高优先级、不绑定默认流的 CUDA stream。preprocess、`enqueueV3`、postprocess 在这条 stream 上串行，算完才读回框。固定 batch 的引擎仍会按满 batch 重复最后一张图；动态 batch 的引擎按实际张数运行。
 
@@ -386,14 +387,14 @@ results = model.predict(
 | --- | --- | --- |
 | `main.cpp` | 启动模式 | `TaskMode::Analysis` |
 | `OpenedCamera::open` | 相机选择器 | `"0"` |
-| 计算线程 | 取帧超时 | `50` ms |
-| 界面线程 | 按键等待 | `1` ms |
-| `ProcessorSchedule` | OpenCV 线程数 | 物理核数 |
+| 主循环 | 取帧超时 | `1000` ms |
+| 主循环 | 按键等待 | `1` ms |
 | `FlowEstimator` | 工作图最大宽度 | `1280` |
 | `FlowEstimator` | 暗区 / 过曝阈值 | `5` / `250` |
 | `FlowEstimator` | 前后向误差 / 光度残差 | `1.5` px / `35` |
 | `FlowEstimator` | 掩膜腐蚀、箭头步长、显示幅值上限 | `5`、`24`、`10` |
-| `FlowEstimator` / `ImagePreprocessor` | CLAHE | clip `2.0`，瓦片 `8x8` |
+| `FlowEstimator` / `ImageEnhancement::CLAHE` | CLAHE | clip `2.0`，瓦片 `8x8` |
+| `DetectManagement` | 高斯滤波 | `3x3` |
 | `DetectManagement` | 引擎、置信度 | `./models/yolo26n.engine`，`0.25` |
 | `Logger` | 文件 | `vision_robot.log`，10 MB × 3 |
 | 控制台摘要 | 打印周期 | 每 30 帧 |

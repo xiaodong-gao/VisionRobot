@@ -6,7 +6,8 @@
 
 #include <memory>
 
-// Detection for frames supplied by TaskManagement. The engine stays loaded across mode switches.
+// Detection for frames supplied by TaskManagement.
+// Each frame is filtered, enhanced, then passed to YOLO. The engine stays loaded across mode switches.
 class DetectManagement {
 public:
     DetectManagement() = default;
@@ -16,7 +17,11 @@ public:
     DetectManagement& operator=(const DetectManagement&) = delete;
 
     void open();
-    // Annotated image. The GUI thread may show it while the next frame is computed.
+    // ROI is in camera-image pixels. An empty list enhances the whole frame.
+    void set_roi(const cv::Rect& roi);
+    void add_roi(const cv::Rect& roi);
+    void clear_roi();
+    // Annotated image for the caller to show before the next process().
     cv::Mat process(const cv::Mat& bgr);
     void close();
     // Drops the TensorRT engine. Call this on the thread that created it.

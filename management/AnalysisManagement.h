@@ -15,7 +15,7 @@ public:
     AnalysisManagement& operator=(const AnalysisManagement&) = delete;
 
     void open();
-    // Arrow image. The GUI thread may show it while the next frame is computed.
+    // Arrow image for the caller to show before the next process().
     cv::Mat process(const cv::Mat& bgr);
     void close();
 

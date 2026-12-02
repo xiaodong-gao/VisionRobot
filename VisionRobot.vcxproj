@@ -14,12 +14,13 @@
     <ClCompile Include="ai\yolo26ob.cpp" />
     <ClCompile Include="camera\MVSCamera.cpp" />
     <ClCompile Include="cv\FlowEstimator.cpp" />
+    <ClCompile Include="cv\ImageEnhancement.cpp" />
+    <ClCompile Include="cv\ImageFilter.cpp" />
     <ClCompile Include="cv\ImagePreprocessor.cpp" />
     <ClCompile Include="logger\Logger.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="management\AnalysisManagement.cpp" />
     <ClCompile Include="management\DetectManagement.cpp" />
-    <ClCompile Include="management\ProcessorSchedule.cpp" />
     <ClCompile Include="management\TaskManagement.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -35,11 +36,12 @@
     <ClInclude Include="camera\camera_types.h" />
     <ClInclude Include="camera\MVSCamera.h" />
     <ClInclude Include="cv\FlowEstimator.h" />
+    <ClInclude Include="cv\ImageEnhancement.h" />
+    <ClInclude Include="cv\ImageFilter.h" />
     <ClInclude Include="cv\ImagePreprocessor.h" />
     <ClInclude Include="logger\Logger.h" />
     <ClInclude Include="management\AnalysisManagement.h" />
     <ClInclude Include="management\DetectManagement.h" />
-    <ClInclude Include="management\ProcessorSchedule.h" />
     <ClInclude Include="management\TaskManagement.h" />
     <ClInclude Include="recipe\json.hpp" />
   </ItemGroup>

@@ -42,6 +42,23 @@ void DetectManagement::open() {
     frame_index_ = 0;
 }
 
+void DetectManagement::set_roi(const cv::Rect& roi) {
+    if (!preprocessor_)
+        preprocessor_ = std::make_unique<ImagePreprocessor>();
+    preprocessor_->set_roi(roi);
+}
+
+void DetectManagement::add_roi(const cv::Rect& roi) {
+    if (!preprocessor_)
+        preprocessor_ = std::make_unique<ImagePreprocessor>();
+    preprocessor_->add_roi(roi);
+}
+
+void DetectManagement::clear_roi() {
+    if (preprocessor_)
+        preprocessor_->clear_roi();
+}
+
 void DetectManagement::close() {
     frame_index_ = 0;
 }
@@ -56,11 +73,9 @@ cv::Mat DetectManagement::process(const cv::Mat& bgr) {
     if (!preprocessor_ || !detector_)
         throw std::runtime_error("detect pipeline is not open");
 
-    // infer copies pixels before draw writes boxes. The preprocessor keeps a
-    // second buffer, so the GUI can still read this image on the next frame.
-    cv::Mat prepared = preprocessor_->process(bgr);
-    const auto detections = detector_->infer(prepared);
-    Yolo26OB::draw(prepared, detections);
+    cv::Mat enhanced = preprocessor_->process(bgr);
+    const auto detections = detector_->infer(enhanced);
+    Yolo26OB::draw(enhanced, detections);
 
     if (frame_index_ % 30 == 0) {
         std::cout << "frame " << frame_index_ << ": ";
@@ -68,5 +83,5 @@ cv::Mat DetectManagement::process(const cv::Mat& bgr) {
         print_timing(detector_->last_timing());
     }
     ++frame_index_;
-    return prepared;
+    return enhanced;
 }
