@@ -25,6 +25,7 @@ public:
         double sigmaColor = 75, double sigmaSpace = 75);
 
     // Stack blur. Approximates a Gaussian with less cost than GaussianBlur.
+    // OpenCV 4.7+ calls cv::stackBlur. 4.6 and earlier use GaussianBlur of the same window.
     static cv::Mat Stack(const cv::Mat& src, cv::Size kernelSize = cv::Size(5, 5));
 
     // Sum of squares in the window, used to estimate local variance.

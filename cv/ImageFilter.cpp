@@ -72,7 +72,13 @@ cv::Mat ImageFilter::Stack(const cv::Mat& src, cv::Size kernelSize)
 {
     CheckInput(src);
     cv::Mat dst;
+    // cv::stackBlur was added in OpenCV 4.7 (imgproc). 4.6 has no equivalent,
+    // so fall back to a Gaussian of the same window.
+#if (CV_VERSION_MAJOR > 4) || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7)
     cv::stackBlur(src, dst, kernelSize);
+#else
+    cv::GaussianBlur(src, dst, kernelSize, 0);
+#endif
     return dst;
 }
 
