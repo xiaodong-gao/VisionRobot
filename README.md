@@ -431,7 +431,29 @@ results = model.predict(
 .\x64\Release\VisionRobot.exe
 ```
 
-工作目录需要能访问 `./models/yolo26n.engine`。只有切到检测或启动模式就是检测时才会加载它。预览窗口：
+工作目录需要能访问 `./models/yolo26n.engine`。只有切到检测或启动模式就是检测时才会加载它。
+
+Release 打开 Tracy。头文件用 `C:\development\codes\3rdParty\tracy-0.15.0\tracy-0.15.0\public`，并把其中的 `TracyClient.cpp` 编进程序，同时定义 `TRACY_ENABLE`。安装目录里的 `TracyClient.lib` 是在关闭 `TRACY_ENABLE` 时生成的，符号名和开启采样的代码对不上，所以不再链接它。Debug 不定义 `TRACY_ENABLE`，采样宏是空的。采样点在：
+
+- 相机：`MVSCamera::open`、`grab`、`close`、`get_image`。成功取到一帧后打 `FrameMarkNamed("Camera")`。
+- 图像：`FlowEstimator::process` 里的光照、CLAHE、DIS、可靠掩膜和画箭头；`ImagePreprocessor::process` / `enhance`；`ImageFilter::Gaussian`；`ImageEnhancement::CLAHE` 和 `NormalizeBrightness`。
+- 推理：`Yolo26OB::infer`，以及预处理、`enqueueV3`、后处理和等到 GPU 完成的同步。
+
+用 Tracy 0.15 的 profiler 连接正在运行的 Release 程序即可看到这些区间。GPU 核函数本身不经过 CUPTI，推理耗时体现在 `Yolo.sync` 里。
+
+压力测试是单独的 `VisionRobotBench` 工程，只生成 `Release|x64`。它链接 `C:\development\codes\3rdParty\benchmark-1.10.0\install\Release-x64` 里的静态库 `benchmark.lib` 和 `benchmark_main.lib`，并定义 `BENCHMARK_STATIC_DEFINE`。测试不打开相机，用两张固定的合成 BGR 图反复调用现有流水线：
+
+- `BM_Analysis`：`AnalysisManagement::process`。循环前先喂一帧，循环里两帧交替，使 DIS 从第二帧起一直计算。
+- `BM_Detect`：`DetectManagement::process`，包含预处理和 TensorRT。循环前先跑一帧，避开引擎首次加载。
+- `BM_DetectRoi`：同一条检测路径，ROI 为画面中心一半。
+
+分辨率参数是 `1280x720` 和 `1920x1080`。ROI 用例只跑 `1920x1080`。结果以毫秒计时，并给出每秒帧数和按 BGR 字节计算的处理带宽。找不到 `./models/yolo26n.engine` 时，检测用例记为跳过，光流用例仍会跑。
+
+```powershell
+.\x64\Release\VisionRobotBench.exe --benchmark_min_time=1s
+```
+
+预览窗口：
 
 - `a`：光流窗口 `Flow`
 - `d`：检测窗口 `YOLO26`

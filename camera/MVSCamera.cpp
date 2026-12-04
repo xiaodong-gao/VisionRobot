@@ -1,5 +1,6 @@
 #include "MVSCamera.h"
 #include "../logger/Logger.h"
+#include "../profiler/Profiler.h"
 
 #include <cstdint>
 #include <cstring>
@@ -128,6 +129,7 @@ void MVSCamera::set_capture_size(int width, int height, int channels) {
 }
 
 CameraStatusCode MVSCamera::open() {
+    ZoneScopedN("MVSCamera::open");
     if (!handle_) {
         Logger::instance().error("MVSCamera open failed: handle is null.");
         return CameraStatusCode::FAILED;
@@ -182,6 +184,7 @@ CameraStatusCode MVSCamera::is_opened() const {
 }
 
 CameraStatusCode MVSCamera::close() {
+    ZoneScopedN("MVSCamera::close");
     if (!is_opened_.load(std::memory_order_acquire)) return CameraStatusCode::SUCCESS;
 
     const CameraStatusCode stop_status = stop();
@@ -199,6 +202,7 @@ CameraStatusCode MVSCamera::close() {
 }
 
 CameraStatusCode MVSCamera::grab() {
+    ZoneScopedN("MVSCamera::grab");
     if (!handle_ || !is_opened_.load(std::memory_order_acquire)) {
         return CameraStatusCode::NOT_CONNECTED;
     }
@@ -225,6 +229,7 @@ CameraStatusCode MVSCamera::get_image(image_t& image) {
 }
 
 CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
+    ZoneScopedN("MVSCamera::get_image");
     if (!handle_ || !is_opened_.load(std::memory_order_acquire)
         || !is_grabbing_.load(std::memory_order_acquire)) {
         return CameraStatusCode::NOT_CONNECTED;
@@ -307,6 +312,7 @@ CameraStatusCode MVSCamera::get_image(image_t& image, int timeout_ms) {
         Logger::instance().error("MVSCamera free image buffer failed, error code: " + std::to_string(free_ret));
         return CameraStatusCode::FAILED;
     }
+    FrameMarkNamed("Camera");
     return CameraStatusCode::SUCCESS;
 }
 

@@ -1,4 +1,5 @@
 #include "yolo26ob.h"
+#include "../profiler/Profiler.h"
 
 #include <algorithm>
 #include <cstring>
@@ -169,27 +170,36 @@ public:
             }
 
             check_cuda(cudaEventRecord(pre_start, stream), "cudaEventRecord(pre_start)");
-            for (int slot = 0; slot < run_batch; ++slot) {
-                const int real_slot = std::min(slot, count - 1);
-                preprocess(slot, images[processed + real_slot], *contexts[slot]);
+            {
+                ZoneScopedN("Yolo.preprocess");
+                for (int slot = 0; slot < run_batch; ++slot) {
+                    const int real_slot = std::min(slot, count - 1);
+                    preprocess(slot, images[processed + real_slot], *contexts[slot]);
+                }
             }
             check_cuda(cudaEventRecord(pre_end, stream), "cudaEventRecord(pre_end)");
 
             check_cuda(cudaEventRecord(infer_start, stream), "cudaEventRecord(infer_start)");
-            std::fill(bindings.begin(), bindings.end(), nullptr);
-            bindings[input_index] = device_input;
-            bindings[output_index] = device_output;
-            if (!engine->forward(bindings, stream)) throw std::runtime_error("TensorRT enqueueV3 failed");
+            {
+                ZoneScopedN("Yolo.enqueue");
+                std::fill(bindings.begin(), bindings.end(), nullptr);
+                bindings[input_index] = device_input;
+                bindings[output_index] = device_output;
+                if (!engine->forward(bindings, stream)) throw std::runtime_error("TensorRT enqueueV3 failed");
+            }
             check_cuda(cudaEventRecord(infer_end, stream), "cudaEventRecord(infer_end)");
 
             check_cuda(cudaEventRecord(post_start, stream), "cudaEventRecord(post_start)");
-            for (int slot = 0; slot < count; ++slot) {
-                const cv::Mat& image = images[processed + slot];
-                postprocess_gpu_ex(device_output, slot, max_det, net_width, net_height,
-                    image.cols, image.rows, config.confidence_threshold,
-                    contexts[slot]->device_d2i(),
-                    device_detections + static_cast<size_t>(slot) * max_det,
-                    device_counts + slot, stream);
+            {
+                ZoneScopedN("Yolo.postprocess");
+                for (int slot = 0; slot < count; ++slot) {
+                    const cv::Mat& image = images[processed + slot];
+                    postprocess_gpu_ex(device_output, slot, max_det, net_width, net_height,
+                        image.cols, image.rows, config.confidence_threshold,
+                        contexts[slot]->device_d2i(),
+                        device_detections + static_cast<size_t>(slot) * max_det,
+                        device_counts + slot, stream);
+                }
             }
             check_cuda(cudaMemcpyAsync(host_detections, device_detections,
                 static_cast<size_t>(count) * max_det * sizeof(Detection),
@@ -198,7 +208,10 @@ public:
                 static_cast<size_t>(count) * sizeof(int), cudaMemcpyDeviceToHost, stream),
                 "cudaMemcpyAsync(counts)");
             check_cuda(cudaEventRecord(post_end, stream), "cudaEventRecord(post_end)");
-            check_cuda(cudaStreamSynchronize(stream), "cudaStreamSynchronize");
+            {
+                ZoneScopedN("Yolo.sync");
+                check_cuda(cudaStreamSynchronize(stream), "cudaStreamSynchronize");
+            }
             accumulate_timing();
 
             for (int slot = 0; slot < count; ++slot) {
@@ -291,6 +304,7 @@ Yolo26OB::Yolo26OB(Yolo26OB&&) noexcept = default;
 Yolo26OB& Yolo26OB::operator=(Yolo26OB&&) noexcept = default;
 
 std::vector<Yolo26OBDetection> Yolo26OB::infer(const cv::Mat& image) {
+    ZoneScopedN("Yolo26OB::infer");
     auto batch = impl_->run({image});
     return std::move(batch.front());
 }

@@ -5,6 +5,8 @@ VisualStudioVersion = 17.14.37301.10 d17.14
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "VisionRobot", "VisionRobot.vcxproj", "{FA96BD2C-CD47-2542-5911-1F12631F5CBE}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "VisionRobotBench", "VisionRobotBench.vcxproj", "{B7E4A1C2-6F38-4D15-9A20-1C8E5D4A77B3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -15,6 +17,9 @@ Global
 		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Debug|x64.Build.0 = Debug|x64
 		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Release|x64.ActiveCfg = Release|x64
 		{FA96BD2C-CD47-2542-5911-1F12631F5CBE}.Release|x64.Build.0 = Release|x64
+		{B7E4A1C2-6F38-4D15-9A20-1C8E5D4A77B3}.Debug|x64.ActiveCfg = Release|x64
+		{B7E4A1C2-6F38-4D15-9A20-1C8E5D4A77B3}.Release|x64.ActiveCfg = Release|x64
+		{B7E4A1C2-6F38-4D15-9A20-1C8E5D4A77B3}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

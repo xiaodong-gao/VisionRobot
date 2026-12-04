@@ -1,4 +1,5 @@
 #include "ImagePreprocessor.h"
+#include "../profiler/Profiler.h"
 
 #include "ImageEnhancement.h"
 #include "ImageFilter.h"
@@ -35,6 +36,7 @@ const std::vector<cv::Rect>& ImagePreprocessor::rois() const {
 }
 
 void ImagePreprocessor::enhance(cv::Mat& bgr_region) const {
+    ZoneScopedN("ImagePreprocessor::enhance");
     const cv::Mat filtered = ImageFilter::Gaussian(bgr_region, cv::Size(3, 3));
     const int tiles_x = std::max(1, std::min(8, filtered.cols));
     const int tiles_y = std::max(1, std::min(8, filtered.rows));
@@ -44,6 +46,7 @@ void ImagePreprocessor::enhance(cv::Mat& bgr_region) const {
 }
 
 cv::Mat ImagePreprocessor::process(const cv::Mat& bgr) const {
+    ZoneScopedN("ImagePreprocessor::process");
     if (bgr.empty() || bgr.type() != CV_8UC3)
         throw std::runtime_error("detect preprocess expects a BGR image");
 

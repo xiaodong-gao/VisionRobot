@@ -1,4 +1,5 @@
 #include "FlowEstimator.h"
+#include "../profiler/Profiler.h"
 
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
@@ -152,6 +153,7 @@ void FlowEstimator::buildReliableMask(
 
 FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
 {
+    ZoneScopedN("FlowEstimator::process");
     TickMeter timer;
     timer.start();
 
@@ -183,7 +185,10 @@ FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
 
     Mat& currValid = valid_[writeIndex_];
     Mat& currEnhanced = enhanced_[writeIndex_];
-    buildIllumination(workGray, dark_, over_, currValid);
+    {
+        ZoneScopedN("Flow.illumination");
+        buildIllumination(workGray, dark_, over_, currValid);
+    }
 
     output.darkMask = dark_;
     output.overMask = over_;
@@ -193,7 +198,10 @@ FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
     output.darkRatio = countNonZero(dark_) * 100.0 / total;
     output.overRatio = countNonZero(over_) * 100.0 / total;
 
-    clahe->apply(workGray, currEnhanced);
+    {
+        ZoneScopedN("Flow.clahe");
+        clahe->apply(workGray, currEnhanced);
+    }
     output.enhanced = currEnhanced;
 
     const bool havePrevious = !prevEnhanced.empty() && prevEnhanced.size() == currEnhanced.size();
@@ -210,12 +218,18 @@ FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
         return output;
     }
 
-    dis->calc(prevEnhanced, currEnhanced, forwardFlow);
-    dis->calc(currEnhanced, prevEnhanced, backwardFlow);
+    {
+        ZoneScopedN("Flow.dis");
+        dis->calc(prevEnhanced, currEnhanced, forwardFlow);
+        dis->calc(currEnhanced, prevEnhanced, backwardFlow);
+    }
 
     extractChannel(forwardFlow, flowX_, 0);
     extractChannel(forwardFlow, flowY_, 1);
-    buildReliableMask(prevEnhanced, currEnhanced, prevValid, currValid, flowX_, flowY_);
+    {
+        ZoneScopedN("Flow.reliable");
+        buildReliableMask(prevEnhanced, currEnhanced, prevValid, currValid, flowX_, flowY_);
+    }
     output.reliableMask = reliable_;
 
     forwardFlow.setTo(Scalar(0, 0), reliable_ == 0);
@@ -235,8 +249,11 @@ FlowOutput FlowEstimator::process(const Mat& bgr, const Mat& gray)
 
     cv::Mat& arrow = arrow_[arrowIndex_];
     arrowIndex_ ^= 1;
-    output.workBgr.copyTo(arrow);
-    drawFlowArrows(arrow, flowX_, flowY_, reliable_, arrowStep);
+    {
+        ZoneScopedN("Flow.draw");
+        output.workBgr.copyTo(arrow);
+        drawFlowArrows(arrow, flowX_, flowY_, reliable_, arrowStep);
+    }
     output.arrowImage = arrow;
 
     timer.stop();

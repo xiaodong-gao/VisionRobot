@@ -1,4 +1,5 @@
 #include "ImageFilter.h"
+#include "../profiler/Profiler.h"
 
 #include <opencv2/imgproc.hpp>
 #include <opencv2/photo.hpp>
@@ -46,6 +47,7 @@ cv::Mat ImageFilter::Box(const cv::Mat& src, cv::Size kernelSize, bool normalize
 
 cv::Mat ImageFilter::Gaussian(const cv::Mat& src, cv::Size kernelSize, double sigmaX, double sigmaY)
 {
+    ZoneScopedN("ImageFilter::Gaussian");
     CheckInput(src);
     cv::Mat dst;
     cv::GaussianBlur(src, dst, kernelSize, sigmaX, sigmaY);

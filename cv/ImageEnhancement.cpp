@@ -1,4 +1,5 @@
 #include "ImageEnhancement.h"
+#include "../profiler/Profiler.h"
 
 #include <opencv2/imgproc.hpp>
 
@@ -134,6 +135,7 @@ cv::Mat ImageEnhancement::HistogramEqualization(const cv::Mat& src)
 
 cv::Mat ImageEnhancement::CLAHE(const cv::Mat& src, double clipLimit, cv::Size tileGridSize)
 {
+    ZoneScopedN("ImageEnhancement::CLAHE");
     CheckInput(src);
     if (clipLimit <= 0 || tileGridSize.width <= 0 || tileGridSize.height <= 0)
         throw std::invalid_argument("Invalid CLAHE parameters");
@@ -421,6 +423,7 @@ ImageEnhancement::BrightnessNormalizeResult ImageEnhancement::NormalizeBrightnes
     const cv::Mat& template_image,
     const cv::Mat& data_image)
 {
+    ZoneScopedN("ImageEnhancement::NormalizeBrightness");
     CheckInput(template_image);
     CheckInput(data_image);
     if (template_image.depth() != CV_8U || data_image.depth() != CV_8U)
