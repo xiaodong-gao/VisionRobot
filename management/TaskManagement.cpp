@@ -241,7 +241,7 @@ int TaskManagement::run(TaskMode mode) {
 
         while (true) {
             cv::Mat frame;
-            if (camera.grab(frame, 1000)) {
+            if (camera.grab(frame, 100)) {
                 cv::Mat shown;
                 switch (active_) {
                 case TaskMode::Analysis:

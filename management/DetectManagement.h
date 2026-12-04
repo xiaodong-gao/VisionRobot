@@ -17,7 +17,10 @@ public:
     DetectManagement& operator=(const DetectManagement&) = delete;
 
     void open();
-    // ROI is in camera-image pixels. An empty list enhances the whole frame.
+    void set_flip_horizontal(bool enabled);
+    void set_flip_vertical(bool enabled);
+    void set_rotation(ImageRotation rotation);
+    // ROI uses pixels of the image after flip and rotation. An empty list enhances the whole frame.
     void set_roi(const cv::Rect& roi);
     void add_roi(const cv::Rect& roi);
     void clear_roi();

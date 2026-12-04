@@ -42,6 +42,24 @@ void DetectManagement::open() {
     frame_index_ = 0;
 }
 
+void DetectManagement::set_flip_horizontal(bool enabled) {
+    if (!preprocessor_)
+        preprocessor_ = std::make_unique<ImagePreprocessor>();
+    preprocessor_->set_flip_horizontal(enabled);
+}
+
+void DetectManagement::set_flip_vertical(bool enabled) {
+    if (!preprocessor_)
+        preprocessor_ = std::make_unique<ImagePreprocessor>();
+    preprocessor_->set_flip_vertical(enabled);
+}
+
+void DetectManagement::set_rotation(ImageRotation rotation) {
+    if (!preprocessor_)
+        preprocessor_ = std::make_unique<ImagePreprocessor>();
+    preprocessor_->set_rotation(rotation);
+}
+
 void DetectManagement::set_roi(const cv::Rect& roi) {
     if (!preprocessor_)
         preprocessor_ = std::make_unique<ImagePreprocessor>();

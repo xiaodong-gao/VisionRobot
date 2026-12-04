@@ -303,13 +303,27 @@ flowchart TD
 
 `ImagePreprocessor::process` 要求非空的 `CV_8UC3`。结果写进两块缓冲中的一块，返回后把槽号翻转到另一块，下一次调用不会盖住这一次的图。调用方需要在下一次 `process` 之前用完返回值；主循环先 `imshow` 再进入下一帧，满足这个约束。
 
+几何校正在滤波之前，作用于整幅图。默认不镜像、旋转 0 度，这时不额外拷贝。顺序是先镜像，再顺时针旋转：
+
+| 接口 | 作用 |
+| --- | --- |
+| `set_flip_horizontal(true)` | 左右互换，`cv::flip` 代码 1 |
+| `set_flip_vertical(true)` | 上下互换，`cv::flip` 代码 0 |
+| 两个都为 true | 一次 `cv::flip`，代码 -1 |
+| `set_rotation(ImageRotation::Deg0)` | 不旋转 |
+| `Deg90` | `ROTATE_90_CLOCKWISE`，宽高对调 |
+| `Deg180` | `ROTATE_180` |
+| `Deg270` | `ROTATE_90_COUNTERCLOCKWISE`，宽高对调 |
+
+其它角度会抛 `invalid_argument`。`DetectManagement` 有同样的三个设置函数，转给预处理器。ROI 使用校正之后的图像坐标。
+
 没有 ROI 时：
 
-1. `ImageFilter::Gaussian(bgr, 3x3)`。`sigma` 用 0，由 OpenCV 按核大小计算。
+1. `ImageFilter::Gaussian` 作用在校正后的图上，核为 `3x3`。`sigma` 用 0，由 OpenCV 按核大小计算。
 2. `ImageEnhancement::CLAHE(filtered, 2.0, 8x8)`。彩色图转到 Lab，只对 L 做均衡，a/b 不拆成独立缓冲再合并。
 3. 把增强结果 `copyTo` 到当前输出缓冲。
 
-设置了 ROI 时，先把原图整幅拷进输出缓冲，区域外的像素就保持相机原值。然后对每一块 ROI：
+设置了 ROI 时，先把校正后的整幅图拷进输出缓冲，区域外的像素保持校正结果、不再做滤波。然后对每一块 ROI：
 
 1. 与图像矩形 `Rect(0, 0, cols, rows)` 求交。交为空则跳过这块，不抛异常。
 2. 把交集克隆出来。克隆是为了让后续滤波拿到一块连续内存，也避免直接改输出缓冲的中间结果。
