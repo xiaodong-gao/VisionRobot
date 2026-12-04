@@ -37,6 +37,44 @@ void CheckPercentile(double lowPercent, double highPercent)
         throw std::invalid_argument("Invalid percentile range");
 }
 
+cv::Mat ChannelHistogram(const cv::Mat& channel)
+{
+    const int channels[] = {0};
+    const int hist_size[] = {256};
+    const float range[] = {0.0f, 256.0f};
+    const float* ranges[] = {range};
+    cv::Mat histogram;
+    cv::calcHist(&channel, 1, channels, cv::Mat(), histogram, 1, hist_size, ranges, true, false);
+    return histogram;
+}
+
+void CumulativeHistogram(const cv::Mat& histogram, double cdf[256])
+{
+    const float* bins = histogram.ptr<float>();
+    double sum = 0.0;
+    for (int i = 0; i < 256; ++i) {
+        sum += bins[i];
+        cdf[i] = sum;
+    }
+    if (sum > 0.0) {
+        for (int i = 0; i < 256; ++i)
+            cdf[i] /= sum;
+    }
+}
+
+cv::Mat MatchingLut(const double template_cdf[256], const double data_cdf[256])
+{
+    cv::Mat lut(1, 256, CV_8U);
+    uchar* table = lut.ptr<uchar>();
+    int matched = 0;
+    for (int level = 0; level < 256; ++level) {
+        while (matched < 255 && template_cdf[matched] < data_cdf[level])
+            ++matched;
+        table[level] = static_cast<uchar>(matched);
+    }
+    return lut;
+}
+
 }  // namespace
 
 void ImageEnhancement::CheckInput(const cv::Mat& src)
@@ -377,4 +415,47 @@ cv::Mat ImageEnhancement::Normalize(const cv::Mat& src, double alpha, double bet
     cv::Mat dst;
     cv::normalize(src, dst, alpha, beta, cv::NORM_MINMAX);
     return dst;
+}
+
+ImageEnhancement::BrightnessNormalizeResult ImageEnhancement::NormalizeBrightness(
+    const cv::Mat& template_image,
+    const cv::Mat& data_image)
+{
+    CheckInput(template_image);
+    CheckInput(data_image);
+    if (template_image.depth() != CV_8U || data_image.depth() != CV_8U)
+        throw std::invalid_argument("NormalizeBrightness requires CV_8U images");
+    if (template_image.channels() != data_image.channels())
+        throw std::invalid_argument("NormalizeBrightness requires the same channel count");
+
+    std::vector<cv::Mat> template_channels;
+    std::vector<cv::Mat> data_channels;
+    cv::split(template_image, template_channels);
+    cv::split(data_image, data_channels);
+
+    BrightnessNormalizeResult result;
+    result.template_histogram.reserve(template_channels.size());
+    result.data_histogram.reserve(data_channels.size());
+    result.normalized_histogram.reserve(data_channels.size());
+    std::vector<cv::Mat> normalized_channels;
+    normalized_channels.reserve(data_channels.size());
+
+    for (size_t channel = 0; channel < data_channels.size(); ++channel) {
+        const cv::Mat template_hist = ChannelHistogram(template_channels[channel]);
+        const cv::Mat data_hist = ChannelHistogram(data_channels[channel]);
+        double template_cdf[256];
+        double data_cdf[256];
+        CumulativeHistogram(template_hist, template_cdf);
+        CumulativeHistogram(data_hist, data_cdf);
+
+        cv::Mat normalized;
+        cv::LUT(data_channels[channel], MatchingLut(template_cdf, data_cdf), normalized);
+        result.template_histogram.push_back(template_hist);
+        result.data_histogram.push_back(data_hist);
+        result.normalized_histogram.push_back(ChannelHistogram(normalized));
+        normalized_channels.push_back(std::move(normalized));
+    }
+
+    cv::merge(normalized_channels, result.image);
+    return result;
 }

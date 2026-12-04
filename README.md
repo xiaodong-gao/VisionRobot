@@ -3,7 +3,7 @@
 VisionRobot 是一个 Windows 控制台程序。它用海康 MVS SDK 连续采集相机画面，再按当前任务模式把同一帧交给两条流水线之一：
 
 - **analysis（光流分析）**：暗区 / 过曝掩膜、CLAHE、DIS 光流，以及前后向一致性和光度残差校验。
-- **detect（目标检测）**：Lab 亮度通道 CLAHE，再由 TensorRT 10 运行 YOLO26 端到端检测。
+- **detect（目标检测）**：按图像坐标 ROI 做 3×3 高斯滤波和 Lab 亮度 CLAHE，再由 TensorRT 10 运行 YOLO26 端到端检测。未设置 ROI 时处理整幅图。
 
 `main` 不解析命令行。它只构造 `TaskManagement`，并传入初始 `TaskMode`。相机在整个进程里只打开一次；预览窗口里按键切换模式，不重新打开相机。
 
@@ -81,11 +81,12 @@ flowchart TB
 | --- | --- | --- | --- |
 | `OpenedCamera` / `MVSCamera` | `run` 里 `open("0")` | `run` 正常结束或析构 | 保持打开 |
 | `FlowEstimator` | 每次进入 analysis 的 `open` | `AnalysisManagement::close` | 丢掉，下一帧当作第一帧 |
-| `Yolo26OB` | 第一次进入 detect 的 `open` | `DetectManagement::release` | 引擎保留，只关窗口 |
-| OpenCV 窗口 `Flow` / `YOLO26` | 对应 `open` | 对应 `close` | 关掉旧窗口，打开新窗口 |
+| `ImagePreprocessor` | 第一次进入 detect 的 `open` | `DetectManagement::release` | 保留，ROI 列表也不清 |
+| `Yolo26OB` | 第一次进入 detect 的 `open` | `DetectManagement::release` | 引擎保留 |
+| OpenCV 窗口 `Flow` / `YOLO26` | 该模式第一次 `show` | 切到另一模式的下一次 `show`，或退出时 `destroyAllWindows` | 旧窗口关掉，新窗口打开 |
 | CUDA stream、TensorRT engine | `Yolo26OB` 构造 | `Yolo26OB` 析构 | 随检测器保留 |
 
-同一时刻只有一条流水线的窗口是打开的。`activate` 在切换前调用 `shutdown`，把已经打开的那条关掉。
+同一时刻只有一条流水线在跑。`activate` 发现目标已经打开就直接返回；否则 `shutdown` 停掉当前流水线。光流会释放 `FlowEstimator`，所以切回来的第一帧没有光流。检测的 `close` 只把帧计数清零，CLAHE 预处理对象和 TensorRT 引擎都留着。预览窗口要等下一帧 `show` 才切换。
 
 ## 2. 总体流程
 
@@ -130,11 +131,22 @@ flowchart TD
    - `q` / `Q` / `Esc`：`TaskSignal::Quit`，退出循环。
    - 其他键：`TaskSignal::None`，任务不变。
 
-`activate` 发现目标模式已经打开时直接返回。否则先 `shutdown`（关掉当前窗口；光流还会释放 `FlowEstimator`），再打开目标流水线，并打印 `mode=analysis` 或 `mode=detect`。
+`signal_from_key` 只做按键到枚举的映射，不改状态：
+
+| 按键 | `TaskSignal` | 随后动作 |
+| --- | --- | --- |
+| `a` / `A` | `Analysis` | `activate(TaskMode::Analysis)` |
+| `d` / `D` | `Detect` | `activate(TaskMode::Detect)` |
+| `q` / `Q` / `Esc`（27） | `Quit` | 停流水线、释放检测器、关相机、关窗口，返回 0 |
+| 其他，包括 `waitKey` 的 -1 | `None` | 不调用 `activate` |
+
+`activate` 用两个布尔值判断目标是否已经打开。已经打开就返回，避免把光流状态清掉。需要切换时先 `shutdown`：光流 `close` 会销毁 `FlowEstimator`；检测 `close` 只清 `frame_index_`。然后把 `active_` 写成新模式，调用对应的 `open`，并打印 `mode=analysis` 或 `mode=detect`。检测第一次 `open` 才构造 `ImagePreprocessor` 和 `Yolo26OB`。
+
+`show` 根据 `active_` 选择窗口名 `Flow` 或 `YOLO26`。`shown_mode_` 与 `active_` 不同时，先关掉另一个窗口，再 `namedWindow`。`imshow` 在返回前把像素拷进窗口位图。
 
 ### 退出
 
-正常退出先关窗口，再 `camera.close()`：停采集、关设备、销毁句柄、`MV_CC_Finalize`。任一步抛出 `std::exception` 时，先 `shutdown`，向 stderr 打印 `[Error] ...`，进程返回 `1`。`OpenedCamera` 析构也会尝试 `close`，避免异常路径漏关 SDK。
+`TaskSignal::Quit` 的顺序是 `shutdown`、`detect_.release`、`camera.close`、`destroyAllWindows`，然后返回 0。`release` 在创建引擎的同一线程上销毁 TensorRT 对象和预处理器。任一步抛出 `std::exception` 时，先 `shutdown` 再 `release`，向 stderr 打印 `[Error] ...`，进程返回 1。`OpenedCamera` 析构也会尝试 `close`，避免异常路径漏关 SDK。
 
 ## 3. 相机采集
 
@@ -257,7 +269,9 @@ flowchart TD
     print -->|是| text["打印类别、框、置信度、三段耗时"]
 ```
 
-检测框画在增强后的 BGR 上，尺寸与相机帧相同。高斯滤波只去掉细噪声。CLAHE 在 Lab 的 L 通道上拉局部对比度，a/b 保持不动。`infer` 先把像素拷进 pinned memory，再在这张图上画框。实时路径每帧只调用单张 `infer`，内部仍走批处理实现。
+`DetectManagement::process` 自己不调用滤波函数。它把相机帧交给 `ImagePreprocessor::process`，再把返回的整幅 BGR 送进 `infer`，最后在这张图上画框。检测框因此落在增强后的图像坐标里，和相机帧同尺寸。实时路径每帧只调用单张 `infer`，内部仍走批处理实现。
+
+`set_roi` 替换成一块矩形，`add_roi` 再追加，`clear_roi` 清空。宽或高小于等于 0 会抛 `invalid_argument`。这些函数可以在 `open` 之前调用，内部会先把预处理器建出来。当前主循环没有调用它们，所以默认处理整幅图。
 
 ### 引擎约定
 
@@ -285,7 +299,69 @@ flowchart TD
 
 控制台每 30 帧打印一次，从第 0 帧开始。内容是检测条数、每个框，以及 preprocess / inference / postprocess 毫秒数。
 
-## 6. 日志
+## 6. 检测预处理逻辑
+
+`ImagePreprocessor::process` 要求非空的 `CV_8UC3`。结果写进两块缓冲中的一块，返回后把槽号翻转到另一块，下一次调用不会盖住这一次的图。调用方需要在下一次 `process` 之前用完返回值；主循环先 `imshow` 再进入下一帧，满足这个约束。
+
+没有 ROI 时：
+
+1. `ImageFilter::Gaussian(bgr, 3x3)`。`sigma` 用 0，由 OpenCV 按核大小计算。
+2. `ImageEnhancement::CLAHE(filtered, 2.0, 8x8)`。彩色图转到 Lab，只对 L 做均衡，a/b 不拆成独立缓冲再合并。
+3. 把增强结果 `copyTo` 到当前输出缓冲。
+
+设置了 ROI 时，先把原图整幅拷进输出缓冲，区域外的像素就保持相机原值。然后对每一块 ROI：
+
+1. 与图像矩形 `Rect(0, 0, cols, rows)` 求交。交为空则跳过这块，不抛异常。
+2. 把交集克隆出来。克隆是为了让后续滤波拿到一块连续内存，也避免直接改输出缓冲的中间结果。
+3. 对这块做 3×3 高斯。CLAHE 瓦片数是 `min(8, 宽)` 和 `min(8, 高)`，至少为 1，避免小区域用 8×8 瓦片。
+4. `copyTo` 回输出缓冲里的这个矩形。多块 ROI 重叠时，后写入的覆盖先写入的。
+
+## 7. 图像滤波逻辑
+
+`ImageFilter` 的函数都是静态的。每个函数先拒绝空图，再调用一次对应的 OpenCV 函数，返回新图。检测热路径只用 `Gaussian`。其余函数留给测量或离线处理，主循环不调用。
+
+| 分组 | 函数 | 做什么 |
+| --- | --- | --- |
+| 平滑 | `Mean` / `Box` / `Gaussian` / `Median` / `Bilateral` / `Stack` | 用窗口均值、高斯、中值或双边权重替换像素。`Box` 在 `normalize=false` 时返回窗口求和 |
+| 卷积 | `Filter2D` / `SepFilter2D` | 任意核，或先横向再纵向的可分离核。空核直接拒绝 |
+| 梯度 | `Sobel` / `Scharr` / `Laplacian` / `SpatialGradient` | 输出导数。`SpatialGradient` 只接受 `CV_8UC1`，核只能是 3 或 5，结果是 `CV_16SC1` |
+| 形态学 | `Erode` / `Dilate` / `MorphOpen` / `MorphClose` / `MorphGradient` / `TopHat` / `BlackHat` | 都进同一个 `Morph`。3×3 使用 OpenCV 的空核，也就是 3×3 矩形，不再单独分配结构元 |
+| 去噪 | `NLM` / `NLMColored` / `EdgePreserving` / `DetailEnhance` | 按相似块或保边平滑。`NLM` 必须单通道，`NLMColored` 必须三通道 |
+| 纹理和金字塔 | `Gabor` / `PyrDown` / `PyrUp` | Gabor 返回 `CV_32F`。金字塔把宽高减半或加倍 |
+
+## 8. 图像增强逻辑
+
+`ImageEnhancement` 也是一组静态函数。输入深度只接受 8 位、16 位、32 位浮点和 64 位浮点。检测热路径只用 `CLAHE`。`NormalizeBrightness` 不在实时循环里，它用来把待测图的亮度分布对齐到模板图。
+
+细节类函数共用一个式子：`输出 = (1 + amount) × 原图 - amount × 低频`。低频是高斯模糊。`USM`、`HighBoost`、`LocalContrastEnhance`、`BackgroundSuppress` 都是这个式子，差别只在模糊核和是否用阈值丢掉小细节。`USM` 的 `threshold > 0` 时，绝对差不大于阈值的像素保持原值。
+
+边缘类函数先得到灰度图。已经是单通道时 `ToGray` 不复制像素。`SobelEnhance` 和 `ScharrEnhance` 把梯度幅值加回灰度。`LaplacianSharpen` 和 `LaplacianEnhance` 用 `原图 - amount × Laplacian`。顶帽留下比结构元更小的亮斑，黑帽留下暗斑，结构元是椭圆。
+
+### 模板与待测图的亮度归一化
+
+`NormalizeBrightness(template_image, data_image)` 做的是直方图匹配，不是两张图各自 `equalizeHist`。两张图都必须是 `CV_8U`，通道数必须相同，宽高可以不同。通道数不同或不是 8 位会抛 `invalid_argument`。
+
+对每一个通道独立做下面的步骤，彩色图不会先转成灰度：
+
+1. `cv::split` 得到该通道。BGR 的顺序是 B、G、R；四通道还会带上 A。
+2. `calcHist` 统计 256 档，范围 `[0, 256)`，得到 `CV_32FC1` 直方图。
+3. 从 0 累加直方图，再除以总像素数，得到累计分布 CDF。总像素数为 0 时 CDF 保持 0。
+4. 为待测图的每个灰度 `i` 找模板 CDF 中第一个不小于 `dataCDF[i]` 的下标 `j`。查找下标只向前走，因为 CDF 单调。得到的 256 项查找表就是 `i → j`。
+5. `cv::LUT` 把这个查找表套到待测通道上。
+6. 再统计一次映射后的直方图。
+
+全部通道映射完后 `cv::merge` 成和待测图通道数相同的 `image`。返回值里的三组直方图与通道顺序一致：
+
+| 字段 | 内容 |
+| --- | --- |
+| `image` | 归一化后的待测图 |
+| `template_histogram` | 模板各通道直方图 |
+| `data_histogram` | 待测图归一化前各通道直方图 |
+| `normalized_histogram` | 待测图归一化后各通道直方图 |
+
+实时检测循环不调用这个函数。单独均衡化会改变局部梯度，文档里的尺寸测量流程因此要求先做模板匹配意义上的亮度对齐，而不是对两张图分别 `equalizeHist`。
+
+## 9. 日志
 
 `Logger` 是进程内单例。`TaskManagement::run` 调用 `init("vision_robot.log")`，重复 init 不会重建。
 
@@ -296,7 +372,7 @@ flowchart TD
 - `node` 写 info，并可转给 UI 回调。`hot` 仅在 debug 级别启用时写 debug，不推 UI。
 - 当前主循环没有设置 UI 回调。相机打开、关闭、取图失败等由 `MVSCamera` 写入该日志。模式和检测结果仍直接打到 stdout。
 
-## 7. 模型
+## 10. 模型
 
 检测循环不读图片文件，只把 CLAHE 后的相机帧送进 `infer`。引擎必须用当前 GPU 和当前 TensorRT 重新生成。工程里的 CUDA 目标是 `sm_86`。
 
@@ -335,7 +411,7 @@ results = model.predict(
 )
 ```
 
-## 8. 构建与运行
+## 11. 构建与运行
 
 用 Visual Studio 打开 `VisionRobot.sln`，生成 `Release|x64` 或 `Debug|x64`。工程是控制台程序，语言标准 C++20，编译选项 `/utf-8`。
 
@@ -361,9 +437,9 @@ results = model.predict(
 - `d`：检测窗口 `YOLO26`
 - `q` 或 `Esc`：停止并关闭相机
 
-## 9. 性能：内存、带宽、延迟、处理机调度
+## 12. 性能：内存、带宽、延迟
 
-取帧、算法和显示在同一个线程里顺序执行。当前任务由 `TaskMode` 决定，按键先收成 `TaskSignal` 再切换，中间不加锁。光流箭头图和检测增强图仍各有两块缓冲，下一次 `process` 写另一块。优化不改变光流阈值、CLAHE 参数和检测框结果。
+取帧、算法和显示在同一个线程里顺序执行。当前任务由 `TaskMode` 决定，按键先收成 `TaskSignal` 再切换，中间不加锁。光流箭头图有两块缓冲。检测预处理的输出也有两块缓冲，下一次 `process` 写另一块。优化不改变光流阈值、CLAHE 参数和检测框结果。
 
 | 环节 | 原来每帧多做的事 | 现在 |
 | --- | --- | --- |
@@ -375,13 +451,13 @@ results = model.predict(
 | 检测预处理 | `split` / `merge` 把 L、a、b 各拷两遍，再 `clone` 一张图用来画框 | 只拷 L 通道；画框直接写在增强图上 |
 | 检测上传 | 按行 `memcpy` 到 pinned memory，并每帧分配 bindings | 连续图像一次拷贝；bindings 在加载引擎时分配 |
 
-`FlowEstimator::process` 返回的大图与内部缓冲共享。箭头图保留两帧，下一次 `process` 写的是另一块。检测的滤波和增强每次返回新图，`imshow` 返回后即可释放。
+`FlowEstimator::process` 返回的大图与内部缓冲共享。箭头图保留两帧，下一次 `process` 写的是另一块。`ImagePreprocessor::process` 同样返回内部缓冲：无 ROI 时整幅增强结果放进当前槽，有 ROI 时先拷入原图，再只改矩形内部。`imshow` 返回后，下一次预处理才会写另一块缓冲。
 
 任务切换在同一线程里用枚举完成：按键变成 `TaskSignal`，`switch` 调用 `activate(TaskMode)`。不使用互斥锁，也不再单独做线程优先级调度。采集策略仍是 `LatestImagesOnly`。算法忙的时候，新帧留在 SDK 里，下一次 `grab` 拿到的是当时最新的一帧。DIS 的前向和后向仍然串行。
 
 检测仍要把整帧从内存搬到 GPU：CLAHE 在 CPU，letterbox 在 GPU。pinned memory 只分配一次，之后按相机分辨率复用。推理用最高优先级、不绑定默认流的 CUDA stream。preprocess、`enqueueV3`、postprocess 在这条 stream 上串行，算完才读回框。固定 batch 的引擎仍会按满 batch 重复最后一张图；动态 batch 的引擎按实际张数运行。
 
-## 10. 关键参数
+## 13. 关键参数
 
 | 位置 | 参数 | 当前值 |
 | --- | --- | --- |

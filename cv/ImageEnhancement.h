@@ -61,6 +61,20 @@ public:
 
     static cv::Mat Normalize(const cv::Mat& src, double alpha = 0, double beta = 255);
 
+    // Histograms are CV_32FC1 with 256 bins, one entry per channel in split order.
+    struct BrightnessNormalizeResult {
+        cv::Mat image;
+        std::vector<cv::Mat> template_histogram;
+        std::vector<cv::Mat> data_histogram;
+        std::vector<cv::Mat> normalized_histogram;
+    };
+
+    // Match each channel of the data image to the same channel of the template.
+    // Both images must be CV_8U and have the same channel count. Sizes may differ.
+    static BrightnessNormalizeResult NormalizeBrightness(
+        const cv::Mat& template_image,
+        const cv::Mat& data_image);
+
     // BGR or BGRA to gray. A one-channel image is returned as a header, without copying pixels.
     static cv::Mat ToGray(const cv::Mat& src);
 
